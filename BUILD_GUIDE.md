@@ -361,7 +361,7 @@ Connect over USB-C and open the [Serial Monitor app](SerialMonitor/README.md), t
 
 **Cancel** (`Q`) leaves without changing anything. **Defaults** (`D`) deletes the saved limits, so the next calibration runs Auto Find again. Saved limits survive power loss.
 
-You can also re-run the automatic search at any time with **Auto Find** (`A`), then **Save** (`W`). Full details are in [Servo Setup](USER_GUIDE.md#servo-setup).
+You can also re-run the automatic search at any time with **Auto Find** (`A`), then **Save** (`W`), or without a computer by holding the button while you plug the controller in. Full details are in [Servo Setup](USER_GUIDE.md#servo-setup).
 
 ### Learning mode
 

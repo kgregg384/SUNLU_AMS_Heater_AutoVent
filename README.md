@@ -131,6 +131,7 @@ See the [User Guide](USER_GUIDE.md) for detailed step-by-step instructions.
 | < 2 seconds | Recalibrate servo |
 | 2–5 seconds | Toggle standby mode |
 | > 5 seconds | Enter learning mode |
+| Hold while plugging in | Re-find the servo stops (Auto Find) and save them |
 
 ## LED Patterns
 
@@ -173,6 +174,8 @@ On first startup (or any calibration with no saved limits) the controller runs *
 **Automatic:** send `A`. The servo moves to mid-travel, measures how the feedback follows it, then creeps toward each end until the feedback stops following (the vent hit a stop). Each limit is pulled in from its stop by about 13% of the measured travel (about 16° on a typical unit). Type either angle and press Enter to check it, then send `W` to save.
 
 **By hand:** send `J`, step with `+`/`-` (1°) or `>`/`<` (5°) until the vent stops moving (a warning prints when the feedback stops following), back off about 10–15°, and send `C` to mark CLOSED. Repeat at the other end with `O`, then send `W`.
+
+**From the button:** hold the button while you plug the controller in, and keep holding while the LED blinks until it stays on (up to about 5 seconds). Auto Find runs after the start-up checks and saves the new limits without a `W`. If it fails, the previously saved limits stay in use.
 
 `Q` exits without saving, and `D` deletes the saved limits (the next calibration runs Auto Find again). Limits are stored in flash and survive power cycles. Automatic vent control and the button are paused during setup.
 

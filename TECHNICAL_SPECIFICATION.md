@@ -270,6 +270,9 @@ struct ThresholdData {
 | < 2 seconds | Short press | Recalibrate servo |
 | 2-5 seconds | Long press | Toggle standby mode |
 | > 5 seconds | Very long press | Enter learning mode |
+| Held at power-up for 2 s | Power-up hold | Re-run Auto Find and save the limits |
+
+A power-up hold is confirmed only if the button is down when it is checked (after the serial wait of up to 3 s, so up to about 5 s in total on wall power) and stays down for `BOOT_HOLD_MS` (2000 ms); the LED blinks at 250 ms while the hold is timed and stays on once it is confirmed. Auto Find then runs after the ADS1115 start-up, ACS758 self-test and limit load, and saves the result directly (no `W`). If it fails, the limits are reloaded from flash. A button still held when setup finishes is not counted as a press.
 
 ## 5. Timing Specifications
 
@@ -358,7 +361,7 @@ The servo never drives into the vent's hard stops in normal operation. It moves 
 
 If no limits can be found, the vent is not moved automatically, `O`/`C` refuse to move it, the LED double-blinks, and the status line shows `SERVO NOT SET UP`.
 
-**Auto Find** (first startup with no saved limits, or the `A` command):
+**Auto Find** (first startup with no saved limits, the `A` command, or holding the button at power-up):
 1. Move to 90° and measure the free-travel feedback slope between 80° and 100°, approaching both from the same direction to take up gear slack. Abort if the slope is below 0.0003 per degree (feedback not following)
 2. From 90°, step 2° every 120ms toward each end. Track how far the shaft lags the command, using the measured slope
 3. A lag above 5° on two consecutive steps is a stop. Return to 90° immediately. If the servo reaches 0° or 180° first, that end has no stop

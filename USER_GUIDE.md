@@ -126,7 +126,7 @@ The status LED tells you what the controller is doing:
 
 ## 4. Button Controls
 
-The single button provides three different functions based on how long you press it:
+The single button provides three different functions based on how long you press it, plus a fourth if you hold it while plugging the controller in:
 
 ### Short Press (< 2 seconds)
 
@@ -175,6 +175,23 @@ The single button provides three different functions based on how long you press
 - Learning mode begins (see Section 5)
 
 **Tip**: Count slowly to 7 to be sure you've held long enough.
+
+### Hold While Plugging In
+
+**Function**: Re-find the Vent's Stops (Auto Find)
+
+**When to Use**:
+- After remounting the servo or the vent gear
+- If the vent strains at either end, or doesn't fully open or close
+- When you don't have a computer handy to use the Serial Monitor app
+
+**What Happens**:
+- Hold the button down, plug the controller in, and keep holding while the LED blinks until it stays on (up to about 5 seconds), then let go
+- After the normal start-up checks, the vent moves slowly to each end to find its stops
+- The new limits are saved, then the normal calibration runs
+- If the stops can't be found, the limits you had before are kept
+
+**Tip**: Letting go while the LED is still blinking just starts up normally.
 
 ---
 
@@ -320,11 +337,15 @@ While the system is designed for fully automatic operation, you can:
 - **Disable temporarily**: Press button for 2-5 seconds (standby mode)
 - **Recalibrate**: Short press if vent isn't moving correctly
 - **Relearn**: Very long press (5+ seconds) if behavior changes
-- **Set servo travel limits**: Use Auto Find or Jog Mode from the Serial Monitor app (below)
+- **Set servo travel limits**: Hold the button while plugging in to re-run Auto Find, or use Auto Find or Jog Mode from the Serial Monitor app (below)
 
 ### Servo Setup
 
 On first startup the controller finds the vent's stops automatically and saves the servo's travel limits. You only need this section to redo or adjust them. If the automatic setup fails, the LED double-blinks and the vent won't move until you set the limits here. Setting limits stops the servo just short of each of the vent's hard stops, so it never stalls at the ends.
+
+**Without a computer:** unplug the controller, then hold the button down while you plug it back in. Keep holding while the LED blinks until it stays on (up to about 5 seconds), then let go. After the normal start-up checks, the vent moves slowly to each end to find its stops and saves the new limits. If it can't find them, it keeps the limits you had before. Let go while the LED is still blinking to start up normally.
+
+**With the Serial Monitor app:**
 
 1. Connect the Serial Monitor app and click **Auto Find**. The vent moves to the middle, then slowly to each end until it stops, and the app shows the CLOSED and OPEN limits it found (each set back from its stop by about 13% of the travel).
 2. To check a limit, type its angle in the Send box and press Enter. The vent should be nearly fully closed (or open) without straining.

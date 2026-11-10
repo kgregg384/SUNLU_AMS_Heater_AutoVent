@@ -39,7 +39,7 @@
  */
 
 // Firmware Version (Semantic Versioning)
-#define FIRMWARE_VERSION "2.1.0"
+#define FIRMWARE_VERSION "2.2.0"
 #define FIRMWARE_DATE __DATE__
 #define FIRMWARE_TIME __TIME__
 
@@ -953,6 +953,7 @@ void runFullCalibration() {
   // === SERVO CALIBRATION ===
   Serial.println(F("\n--- SERVO CALIBRATION ---"));
   if (!g_servoLimitsSaved) {
+    Serial.println(F("No saved servo limits"));
     autoSetupServo();
   }
   calibrateServoFeedback(true);
@@ -1367,7 +1368,7 @@ bool autoFindStops() {
 // First-time setup when no limits are saved: find the stops and save them.
 // The user can redo this later with A, set them by hand with J, or delete them with D.
 bool autoSetupServo() {
-  Serial.println(F("No saved servo limits - running automatic setup"));
+  Serial.println(F("Running automatic servo setup (finding the vent's stops)"));
   if (!servo.attached()) {
     servo.attach(SERVO_PWM_PIN);
   }
@@ -1648,7 +1649,29 @@ void printCommandMenu() {
   Serial.println(F("  Short press       - Full recalibration"));
   Serial.println(F("  Long press 2s     - Toggle standby/wake"));
   Serial.println(F("  Very long press 5s - Enter learning mode"));
+  Serial.println(F("  Hold at power-up  - Re-find servo stops"));
   Serial.println(F("========================================\n"));
+}
+
+// Holding the button while the controller powers up re-runs Auto Find.
+// It has to stay down for BOOT_HOLD_MS so a glitch at power-up can't trigger it.
+static const uint32_t BOOT_HOLD_MS = 2000;
+
+bool buttonHeldAtPowerUp() {
+  if (digitalRead(BUTTON_PIN) != LOW) return false;
+  Serial.println(F("Button held at power-up - keep holding to re-find the servo stops..."));
+  uint32_t start = millis();
+  while (millis() - start < BOOT_HOLD_MS) {
+    if (digitalRead(BUTTON_PIN) != LOW) {
+      Serial.println(F("Button released early - normal startup\n"));
+      return false;
+    }
+    delayWithFlashing(20);  // LED blinks while the hold is being timed
+  }
+  g_ledState = true;
+  digitalWrite(LED_PIN, HIGH);  // LED stays on: hold confirmed, OK to let go
+  Serial.println(F("Confirmed - servo stops will be re-found after start-up checks\n"));
+  return true;
 }
 
 // ----------------- Setup -----------------
@@ -1708,6 +1731,8 @@ void setup() {
   Serial.println(F("ADS1115 + ACS758 + Servo"));
   Serial.println(F("========================================\n"));
 
+  bool refindStops = buttonHeldAtPowerUp();
+
   Serial.println(F("Initializing ADS1115..."));
   if (!ads.begin()) {
     Serial.println(F("ERROR: ADS1115 not found! Check I2C wiring."));
@@ -1738,10 +1763,26 @@ void setup() {
   // Load servo travel limits set in jog mode (if available)
   loadServoLimitsFromEEPROM();
 
+  // Button held at power-up: find the vent's stops again and save them.
+  // If that fails, the previously saved limits (if any) stay in use.
+  if (refindStops) {
+    Serial.println(F("\n*** BUTTON HELD AT POWER-UP - RE-FINDING SERVO STOPS ***"));
+    if (!autoSetupServo() && loadServoLimitsFromEEPROM()) {
+      Serial.println(F("Keeping the previously saved servo limits"));
+    }
+  }
+
   // Run full calibration (servo + current offset)
   runFullCalibration();
 
   printCommandMenu();
+
+  // If the button is still down from power-up, don't treat it as a press
+  if (digitalRead(BUTTON_PIN) == LOW) {
+    g_lastButtonState = LOW;
+    g_buttonPressStart = millis();
+    g_buttonHandled = true;
+  }
 
   g_lastUpdateMs = millis();
   setLEDPattern(g_servoLimitsSaved ? LED_SOLID : LED_DOUBLE_BLINK);
