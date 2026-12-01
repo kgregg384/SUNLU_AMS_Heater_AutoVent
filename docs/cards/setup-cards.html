@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AutoVent Setup Cards</title>
+<!--
+  Box insert cards for the AutoVent, one per page at 4 x 6 in (portrait).
+  Print to PDF with headless Chrome:
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless \
+      --no-pdf-header-footer --print-to-pdf=setup-cards.pdf setup-cards.html
+  Keep the wording in step with firmware 3.0.0 (teach mode and learning mode).
+-->
+<style>
+  @page { size: 4in 6in; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #fff; }
+  body {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #1a1a1a;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .card {
+    width: 4in; height: 6in;
+    padding: 0.22in 0.25in 0.18in;
+    display: flex; flex-direction: column;
+    page-break-after: always; break-after: page;
+    overflow: hidden;
+  }
+  .card:last-child { page-break-after: auto; break-after: auto; }
+
+  .tag {
+    font-size: 7.5pt; font-weight: 700; letter-spacing: 0.08em;
+    text-transform: uppercase; color: #c2410c;
+  }
+  h1 { font-size: 16pt; line-height: 1.1; margin-top: 2pt; letter-spacing: -0.01em; }
+  .when { font-size: 8.5pt; color: #444; margin-top: 4pt; line-height: 1.3; }
+
+  .keys {
+    display: grid; grid-template-columns: auto 1fr; gap: 2pt 7pt;
+    margin-top: 8pt; padding: 6pt 8pt;
+    background: #f4f4f2; border-radius: 5pt;
+    font-size: 8.5pt; line-height: 1.25;
+  }
+  .keys b { white-space: nowrap; }
+
+  ol.steps { list-style: none; margin-top: 8pt; display: flex; flex-direction: column; gap: 6pt; }
+  ol.steps li { display: grid; grid-template-columns: 17pt 1fr; gap: 6pt; align-items: start; }
+  .num {
+    width: 17pt; height: 17pt; border-radius: 50%;
+    background: #1a1a1a; color: #fff;
+    font-size: 9pt; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .step { font-size: 9pt; line-height: 1.3; }
+  .step strong { font-weight: 700; }
+  .led { font-size: 7.5pt; color: #555; display: flex; align-items: center; gap: 4pt; margin-bottom: 1pt; }
+
+  /* LED pattern glyphs: a row of dots that reads like the blink pattern */
+  .dots { display: inline-flex; gap: 1.5pt; align-items: center; }
+  .dots i { display: block; width: 4pt; height: 4pt; border-radius: 50%; background: #f59e0b; }
+  .dots i.off { background: #d6d3d1; }
+  .dots i.long { width: 10pt; border-radius: 2pt; }
+
+  .box {
+    margin-top: 8pt; padding: 6pt 8pt;
+    border: 1.2pt solid #c2410c; border-radius: 5pt;
+    font-size: 8.5pt; line-height: 1.3;
+  }
+  .box p + p { margin-top: 3pt; }
+  .box .h { font-weight: 700; color: #c2410c; font-size: 8pt; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2pt; }
+
+  .foot {
+    margin-top: auto; padding-top: 5pt;
+    border-top: 0.6pt solid #ccc;
+    font-size: 7pt; color: #666; line-height: 1.3;
+    display: flex; justify-content: space-between; gap: 8pt;
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ CARD 1: VENT TEACH ============ -->
+<section class="card">
+  <div class="tag">AutoVent · Card 1 of 2 · Do this first</div>
+  <h1>Set the vent's closed and open positions</h1>
+  <p class="when">Do this the first time you plug in the AutoVent. The vent moves to the middle and waits for you. There's no time limit.</p>
+
+  <div class="keys">
+    <b>Tap</b><span>move the vent a little</span>
+    <b>Double-tap</b><span>turn around (went too far, or wrong way)</span>
+    <b>Hold 2 s</b><span>save this position (LED goes solid, then let go)</span>
+  </div>
+
+  <ol class="steps">
+    <li><span class="num">1</span>
+      <div class="step">
+        <div class="led"><span class="dots"><i></i><i class="off"></i><i></i><i class="off"></i><i></i><i class="off"></i></span>LED flashing slowly</div>
+        <strong>Closed:</strong> tap until the vent is <strong>fully closed</strong>, then <strong>hold 2 s</strong>.
+      </div></li>
+    <li><span class="num">2</span>
+      <div class="step">
+        <div class="led"><span class="dots"><i></i><i></i><i class="off"></i><i class="off"></i><i></i><i></i></span>LED blinking twice</div>
+        <strong>Open:</strong> tap until the vent is <strong>fully open</strong>, then <strong>hold 2 s</strong>.
+      </div></li>
+    <li><span class="num">3</span>
+      <div class="step">The vent closes and the LED turns <strong>solid</strong> in about 10 seconds. Done. Now do Card 2.</div></li>
+  </ol>
+
+  <div class="box">
+    <div class="h">Went too far?</div>
+    <p>If the vent stops moving, it has reached its end. <strong>Double-tap</strong> (the LED flashes fast), then tap back until the vent just starts moving again. Then hold to save.</p>
+    <p>Open has to be at least 5 taps away from closed. If it's too close, the LED flashes fast and you keep tapping.</p>
+  </div>
+
+  <div class="box" style="border-color:#999">
+    <div class="h" style="color:#444">To redo it later</div>
+    <p>Unplug. Hold the button while you plug back in, keep holding until the LED stays on (about 2 s), then let go.</p>
+  </div>
+
+  <div class="foot">
+    <span>Full guide: github.com/kgregg384/SUNLU_AMS_Heater_AutoVent</span>
+    <span>3dcreator.shop</span>
+  </div>
+</section>
+
+<!-- ============ CARD 2: HEATER LEARN ============ -->
+<section class="card">
+  <div class="tag">AutoVent · Card 2 of 2</div>
+  <h1>Teach it your dryer</h1>
+  <p class="when">This lets the AutoVent tell when your heater and fan are running. Start with the dryer plugged in and switched on at its main switch, but with the <strong>heat and fan off</strong>.</p>
+
+  <ol class="steps">
+    <li><span class="num">1</span>
+      <div class="step"><strong>Hold the button.</strong> The LED goes <strong>out</strong> (about 2 s), then comes back <strong>on</strong> (about 5 s). Let go.</div></li>
+    <li><span class="num">2</span>
+      <div class="step">
+        <div class="led"><span class="dots"><i class="long"></i><i class="long"></i></span>LED solid</div>
+        Heat and fan <strong>off</strong>. <strong>Press once.</strong> The LED flashes for about 10 s while it measures.
+      </div></li>
+    <li><span class="num">3</span>
+      <div class="step">
+        <div class="led"><span class="dots"><i class="long"></i><i class="long"></i></span>LED solid</div>
+        Turn the <strong>heater on</strong> (heat and fan). <strong>Press once.</strong> Wait for the flashing to stop.
+      </div></li>
+    <li><span class="num">4</span>
+      <div class="step">
+        <div class="led"><span class="dots"><i class="long"></i><i class="long"></i></span>LED solid</div>
+        Turn the <strong>heat off</strong> so <strong>only the fan</strong> runs. <strong>Press once.</strong> Wait for the flashing to stop.
+      </div></li>
+    <li><span class="num">5</span>
+      <div class="step">
+        <div class="led"><span class="dots"><i class="long"></i><i class="off"></i><i class="long"></i><i class="off"></i><i class="long"></i></span>3 long blinks</div>
+        Done. The settings are saved, even when unplugged.
+      </div></li>
+  </ol>
+
+  <div class="box" style="border-color:#999">
+    <div class="h" style="color:#444">Button at a glance</div>
+    <p><b>Short press:</b> recalibrate &nbsp;·&nbsp; <b>Hold 2 s:</b> standby / wake<br>
+       <b>Hold 5 s:</b> teach it your dryer (this card)<br>
+       <b>Hold while plugging in:</b> reset the vent positions (Card 1)</p>
+  </div>
+
+  <p class="when" style="margin-top:6pt">Run this again if you move the AutoVent to a different dryer.</p>
+
+  <div class="foot">
+    <span>Full guide: github.com/kgregg384/SUNLU_AMS_Heater_AutoVent</span>
+    <span>3dcreator.shop</span>
+  </div>
+</section>
+
+</body>
+</html>
