@@ -103,20 +103,16 @@ Use the quick command buttons to send common commands without typing:
 
 - **Close Vent** (C): Manually close the vent
 
-- **Recalibrate** (R): Recalibrate servo positions
-
 - **Standby** (S): Toggle standby/wake mode
 
-- **Feedback** (F): Read current servo position feedback
+#### Servo Setup Buttons
 
-#### Servo Jog Buttons
+Used to set the vent's closed and open ends and save them as the servo travel limits (see the main README):
 
-Used to find the vent's hard stops and save the servo travel limits (see the main README):
-
-- **Auto Find** (A): Find both stops automatically and mark limits about 13% of the travel short of each (then Save)
+- **Btn Teach** (A): Start button teach mode. Set both ends with the controller's button (send `Q` to cancel)
 - **Jog Mode** (J): Enter jog mode (pauses automatic vent control)
 - **-5° / -1° / +1° / +5°**: Step the servo
-- **Set Closed** (C) / **Set Open** (O): Mark the current angle as a limit — back off about 10–15° from the stop first
+- **Set Closed** (C) / **Set Open** (O): Mark the current angle as a limit. If the vent stopped moving, step back until it moves again first
 - **Save** (W): Save both limits and exit jog mode
 - **Cancel** (Q): Exit without saving
 - **Defaults** (D): Delete saved limits and return to the full sweep

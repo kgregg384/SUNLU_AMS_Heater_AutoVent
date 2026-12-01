@@ -36,7 +36,7 @@ The system works by monitoring the electrical current drawn by your dryer and le
 - Seeed XIAO SAMD21 **OR** Seeed XIAO RP2040 microcontroller (code supports both!)
 - ADS1115 ADC module
 - ACS758 LCB-050B current sensor
-- Feedback-enabled servo motor
+- 5V micro 9g servo (any standard 3-wire hobby servo that fits the mount)
 - Illuminated momentary pushbutton (button + status LED in one part — Adafruit 3105); series resistors are on the PCB
 - USB-C cable for power
 - 5V USB power source (1A minimum)
@@ -48,7 +48,7 @@ The system works by monitoring the electrical current drawn by your dryer and le
 - PCB assembly (if not pre-assembled): 1-2 hours
 - 3D printing parts: 4 hours print time
 - Final assembly and installation: 30-60 minutes
-- Initial calibration: 5 minutes (includes the automatic servo setup on first startup)
+- Initial calibration: 5 minutes (includes setting the vent's closed and open ends with the button on first startup)
 
 ---
 
@@ -71,10 +71,10 @@ The system works by monitoring the electrical current drawn by your dryer and le
 **Important**: If you need assembly instructions for the PCB or 3D printed parts, refer to the build guide included with your PCB kit or visit [3dcreator.shop](https://3dcreator.shop) for detailed assembly tutorials.
 
 2. **Power On**
-   - The LED will flash slowly while the system calibrates
-   - On the very first startup, the vent also moves slowly to each end so the controller can find its stops and save the servo travel limits. This adds roughly 20-30 seconds
+   - On the very first startup, the vent moves to mid-travel and the controller waits for you to set the vent's closed and open ends with the button (teach mode — see [Servo Setup](#servo-setup)). It waits as long as needed
+   - The LED then flashes slowly while the system calibrates
    - After that, the LED will turn solid and the system is ready (later startups take about 10 seconds)
-   - If the LED double-blinks instead, the servo setup failed; see [Servo Setup](#servo-setup)
+   - If the LED double-blinks instead, the servo travel limits aren't set and the vent won't move; see [Servo Setup](#servo-setup)
 
 3. **Run Learning Mode** (May be required if vent does not immediately open and close as expected)
    - Make sure your dryer is OFF
@@ -118,9 +118,18 @@ The status LED tells you what the controller is doing:
 
 | LED Pattern | Meaning |
 |-------------|---------|
-| **SLOW FLASH** | Calibrating servo position |
-| **FAST FLASH** | Servo setup (Auto Find / Jog Mode) in progress |
+| **SLOW FLASH** | Calibrating |
+| **FAST FLASH** | Jog Mode in progress |
 | **DOUBLE BLINK** | Servo not set up — the vent won't move until the limits are set (see [Servo Setup](#servo-setup)) |
+
+### Servo Teach Mode
+
+| LED Pattern | Meaning |
+|-------------|---------|
+| **SLOW FLASH** | Step 1: setting the CLOSED end |
+| **DOUBLE BLINK** | Step 2: setting the OPEN end |
+| **FAST FLASH** | Direction reversed (stepping back), or OPEN was too close to CLOSED and the hold was rejected (about 1.5 s) |
+| **SOLID ON** | Hold registered — OK to let go |
 
 ---
 
@@ -130,18 +139,20 @@ The single button provides three different functions based on how long you press
 
 ### Short Press (< 2 seconds)
 
-**Function**: Recalibrate Servo
+**Function**: Recalibrate
 
 **When to Use**:
-- If the vent isn't opening or closing fully
-- After physically adjusting the servo arm
-- If the vent seems stuck or misaligned
+- If the vent seems stuck or out of position
+- If vent control seems off and you want to re-measure the sensor's zero point (make sure the dryer is off)
 
 **What Happens**:
+- If no servo limits are saved yet, teach mode starts first (see [Servo Setup](#servo-setup))
 - LED flashes slowly
-- Servo moves to its saved closed and open limits to check the position feedback (if no limits are saved yet, it finds the vent's stops first)
-- Takes about 3 seconds (longer if it has to find the stops)
+- Vent moves to its saved closed position, then the current sensor's zero point is re-measured
+- Takes about 10 seconds
 - Returns to normal operation
+
+**Note**: Recalibrating doesn't change the vent's travel limits. If the vent doesn't fully open or close, re-teach the ends (hold the button while plugging in).
 
 ### Long Press (2-5 seconds)
 
@@ -178,18 +189,17 @@ The single button provides three different functions based on how long you press
 
 ### Hold While Plugging In
 
-**Function**: Re-find the Vent's Stops (Auto Find)
+**Function**: Re-teach the Vent's Closed and Open Ends (Teach Mode)
 
 **When to Use**:
 - After remounting the servo or the vent gear
+- After replacing the servo
 - If the vent strains at either end, or doesn't fully open or close
-- When you don't have a computer handy to use the Serial Monitor app
 
 **What Happens**:
-- Hold the button down, plug the controller in, and keep holding while the LED blinks until it stays on (up to about 5 seconds), then let go
-- After the normal start-up checks, the vent moves slowly to each end to find its stops
-- The new limits are saved, then the normal calibration runs
-- If the stops can't be found, the limits you had before are kept
+- Hold the button down, plug the controller in, and keep holding while the LED blinks until it stays on (the hold is confirmed after 2 seconds; it can take up to about 5 seconds from plugging in), then let go
+- After the normal start-up checks, teach mode starts: set the CLOSED end, then the OPEN end, with the button (see [Servo Setup](#servo-setup))
+- The new limits are saved, the vent closes, then the normal calibration runs
 
 **Tip**: Letting go while the LED is still blinking just starts up normally.
 
@@ -335,25 +345,35 @@ Once learning is complete, the controller works automatically. Here's what to ex
 While the system is designed for fully automatic operation, you can:
 
 - **Disable temporarily**: Press button for 2-5 seconds (standby mode)
-- **Recalibrate**: Short press if vent isn't moving correctly
+- **Recalibrate**: Short press if the vent seems stuck or out of position
 - **Relearn**: Very long press (5+ seconds) if behavior changes
-- **Set servo travel limits**: Hold the button while plugging in to re-run Auto Find, or use Auto Find or Jog Mode from the Serial Monitor app (below)
+- **Set servo travel limits**: Hold the button while plugging in to start teach mode, or use **Btn Teach** or **Jog Mode** from the Serial Monitor app (below)
 
 ### Servo Setup
 
-On first startup the controller finds the vent's stops automatically and saves the servo's travel limits. You only need this section to redo or adjust them. If the automatic setup fails, the LED double-blinks and the vent won't move until you set the limits here. Setting limits stops the servo just short of each of the vent's hard stops, so it never stalls at the ends.
+The servo has no position feedback, so you tell the controller where the vent's closed and open ends are. On first startup (or any calibration with no limits saved) the controller starts teach mode by itself and waits for you. Use this section to set the limits the first time, or to redo them. If no limits are saved, the LED double-blinks and the vent won't move automatically. Saved limits survive power loss.
 
-**Without a computer:** unplug the controller, then hold the button down while you plug it back in. Keep holding while the LED blinks until it stays on (up to about 5 seconds), then let go. After the normal start-up checks, the vent moves slowly to each end to find its stops and saves the new limits. If it can't find them, it keeps the limits you had before. Let go while the LED is still blinking to start up normally.
+**With the button (teach mode):**
 
-**With the Serial Monitor app:**
+Teach mode starts by itself when no limits are saved. To redo the limits, unplug the controller, then hold the button down while you plug it back in. Keep holding while the LED blinks until it stays on, then let go. (You can also click **Btn Teach** in the Serial Monitor app.) The vent moves to mid-travel, then:
 
-1. Connect the Serial Monitor app and click **Auto Find**. The vent moves to the middle, then slowly to each end until it stops, and the app shows the CLOSED and OPEN limits it found (each set back from its stop by about 13% of the travel).
-2. To check a limit, type its angle in the Send box and press Enter. The vent should be nearly fully closed (or open) without straining.
-3. Click **Save**. The controller checks the new limits and returns to automatic control.
+1. **Set CLOSED** (LED flashes slowly): tap the button to move the vent a small step (2°). Keep tapping until the vent is fully closed, then hold the button for 2 seconds. The LED goes solid when the hold registers; let go.
+2. **Set OPEN** (LED double-blinks): tap until the vent is fully open, then hold for 2 seconds.
 
-If Auto Find gets a limit wrong, click **Jog Mode** instead and set them by hand: use **+1° / -1°** (or **+5° / -5°**) to move toward the closed end until the vent stops moving, step back about 10-15°, click **Set Closed**, do the same at the open end with **Set Open**, then click **Save**.
+- **Went too far, or the vent moves the wrong way?** Double-tap (press twice quickly, within 0.4 seconds). This reverses direction and moves one step. The LED flashes fast while you're stepping back. Double-tap again to go forward.
+- **Vent stopped moving?** You're at its stop. The servo is released after every tap, so it doesn't keep pushing against the stop. Double-tap and tap back until the vent just moves again, then hold.
+- **LED flashed fast for a moment after a hold?** OPEN was less than 10° from CLOSED. Keep tapping, then hold again.
 
-Click **Cancel** to leave without changing anything, or **Defaults** to delete saved limits (the next calibration runs Auto Find again). Saved limits survive power loss.
+When OPEN is saved, the vent moves to closed and the controller carries on starting up. There is no time limit — take as long as you need. Sending `Q` from the serial console cancels without changing the saved limits.
+
+**With the Serial Monitor app (Jog Mode):**
+
+1. Click **Jog Mode**. The vent moves to the middle.
+2. Use **+1° / -1°** (or **+5° / -5°**) to move toward the closed end until the vent is fully closed. If it stops moving, you're at its stop — step back until it moves again. Click **Set Closed**.
+3. Do the same at the open end and click **Set Open**.
+4. Click **Save**. The controller saves the new limits and returns to automatic control.
+
+You can also type an angle in the Send box and press Enter to move straight to it. Click **Cancel** to leave without changing anything, or **Defaults** to delete saved limits (the next calibration starts teach mode).
 
 ---
 
@@ -373,6 +393,7 @@ Click **Cancel** to leave without changing anything, or **Defaults** to delete s
 
 3. **Servo not moving**
    - Check: Listen for servo motor sound
+   - Check: If the LED double-blinks, the servo travel limits aren't set — see [Servo Setup](#servo-setup)
    - Solution: Try short press to recalibrate
    - If still stuck: Check servo power connection
 
@@ -442,6 +463,10 @@ Click **Cancel** to leave without changing anything, or **Defaults** to delete s
    - Button doesn't respond during measurements
    - Wait for current phase to complete
 
+4. **During servo setup**
+   - In teach mode the button only steps the vent and saves its ends (see [Servo Setup](#servo-setup))
+   - In Jog Mode the button is ignored; click **Save** or **Cancel** in the Serial Monitor app to leave
+
 ---
 
 ## 8. Maintenance
@@ -455,7 +480,6 @@ Click **Cancel** to leave without changing anything, or **Defaults** to delete s
 
 2. **Clean Sensors**
    - Wipe dust off current sensor
-   - Check servo feedback sensor (if accessible)
 
 3. **Test Operation**
    - Run a short drying cycle
@@ -602,6 +626,7 @@ Check the GitHub repository for:
 | < 2 sec | Recalibrate | Slow flash |
 | 2-5 sec | Standby toggle | OFF → ON or ON → OFF |
 | > 5 sec | Learning mode | OFF (2s) → ON (5s) → Learning sequence |
+| Hold while plugging in | Teach servo ends | Blinks → ON (let go) → teach mode |
 
 ### LED Pattern Quick Reference
 
@@ -609,9 +634,9 @@ Check the GitHub repository for:
 |---------|----------------|
 | Solid | Normal operation OR waiting for button press (learning) |
 | Off | Standby mode |
-| Slow flash | Calibrating |
-| Fast flash | Measuring (learning) or servo setup in progress |
-| Double blink | Servo not set up (see Servo Setup) |
+| Slow flash | Calibrating, or teach mode: setting CLOSED |
+| Fast flash | Measuring (learning), Jog Mode, or teach mode stepping back |
+| Double blink | Servo not set up (see Servo Setup), or teach mode: setting OPEN |
 | 3 long blinks | Learning complete! |
 
 ### Learning Mode Quick Steps
@@ -626,7 +651,7 @@ Check the GitHub repository for:
 **Document Version**: 1.0
 **Last Updated**: January 27, 2024
 **For Hardware Version**: 1.0
-**Firmware Version**: 1.0
+**Firmware Version**: 3.0.0
 
 ---
 

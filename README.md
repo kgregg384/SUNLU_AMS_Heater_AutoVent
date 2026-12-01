@@ -17,7 +17,7 @@ A self-learning calibration mode lets the controller adapt to your specific drye
 - **Automatic operation** — no manual vent management needed
 - **Self-learning calibration** — adapts to any compatible dryer
 - **Non-volatile storage** — learned thresholds survive power cycles
-- **Servo position feedback** — closed-loop vent positioning
+- **Button-taught vent travel limits** — set the vent's closed and open ends with the button, no computer needed
 - **Dual board support** — works with Seeed XIAO SAMD21 or RP2040
 - **Single-button interface** — short/long/very-long press for different functions
 - **LED status indication** — see what the controller is doing at a glance
@@ -34,7 +34,7 @@ A self-learning calibration mode lets the controller adapt to your specific drye
 | Microcontroller | Seeed XIAO SAMD21 **or** RP2040 | Main controller (identical pinout) |
 | Current Sensor | ACS758 LCB-050B | AC current measurement (±50A) |
 | ADC | ADS1115 | 16-bit I2C analog-to-digital converter |
-| Servo | Feedback-enabled servo | Vent actuation with position feedback |
+| Servo | Standard micro 9g servo (3-wire) | Vent actuation |
 | Button + LED | Mini illuminated pushbutton (Adafruit 3104 or 3105) | Button and status LED in one part; series resistors are on the PCB |
 | PCB | Custom (from [3dcreator.shop](https://3dcreator.shop)) | Bare board or kit with components |
 
@@ -49,7 +49,7 @@ You'll also need a 5V power source rated over 1A (barrel jack, or a quality 2A U
 | D10 | Status LED | Active low |
 | SDA/SCL | I2C | ADS1115 @ address 0x48 |
 
-ADS1115 channels: A0 = current sensor, A1 = servo feedback.
+ADS1115 channels: A0 = current sensor, A1 = unused.
 
 ### 3D Printed Parts
 
@@ -115,7 +115,7 @@ The firmware automatically detects which board it's running on at compile time �
 
 1. Assemble the PCB and 3D printed parts, mount onto your dryer
 2. Connect AC power to the AutoVent and USB-C power to the controller
-3. Wait for the LED to go solid. Normal startup calibration takes about 10 seconds; the very first startup also finds the vent's stops and saves the servo travel limits, which adds roughly 20–30 seconds (see [Servo Setup](#servo-setup))
+3. Wait for the LED to go solid. Normal startup calibration takes about 10 seconds. On the very first startup the controller first waits for you to set the vent's closed and open ends with the button (see [Servo Setup](#servo-setup))
 4. Run **Learning Mode** to teach the controller your dryer's current signature:
    - Ensure dryer is OFF
    - Hold the button for 6–7 seconds to enter learning mode
@@ -128,10 +128,10 @@ See the [User Guide](USER_GUIDE.md) for detailed step-by-step instructions.
 
 | Press Duration | Action |
 |---------------|--------|
-| < 2 seconds | Recalibrate servo |
+| < 2 seconds | Recalibrate (close vent, re-measure current offset) |
 | 2–5 seconds | Toggle standby mode |
 | > 5 seconds | Enter learning mode |
-| Hold while plugging in | Re-find the servo stops (Auto Find) and save them |
+| Hold while plugging in | Re-teach the vent's closed and open ends |
 
 ## LED Patterns
 
@@ -139,9 +139,9 @@ See the [User Guide](USER_GUIDE.md) for detailed step-by-step instructions.
 |---------|---------|
 | Solid | Normal operation / waiting for input |
 | Off | Standby mode |
-| Slow flash | Servo calibrating |
-| Fast flash | Measuring (learning mode) or servo setup in progress |
-| Double blink | Servo not set up — vent won't move until limits are set (send `A`) |
+| Slow flash | Calibrating, or teach mode: setting CLOSED |
+| Fast flash | Measuring (learning mode), jog mode in progress, or teach mode stepping back (direction reversed) |
+| Double blink | Servo not set up — vent won't move until limits are set; in teach mode: setting OPEN |
 | 3 long blinks | Learning complete |
 
 ## Serial Monitor App
@@ -158,26 +158,25 @@ You can also use any serial terminal at 115200 baud. Available commands:
 |---------|--------|
 | `O` / `o` | Open vent |
 | `C` / `c` | Close vent |
-| `R` / `r` | Recalibrate servo |
-| `F` / `f` | Read servo feedback |
 | `S` / `s` | Toggle standby |
 | `L` / `l` | Enter learning mode |
 | `0`–`180` | Move servo to angle |
-| `A` / `a` | Servo setup — find the stops automatically |
+| `A` / `a` | Servo setup — teach the ends with the button |
 | `?` | Show the command menu |
-| `J` / `j` | Servo setup — jog by hand to find the stops |
+| `J` / `j` | Servo setup — jog from the console |
 
 ### Servo Setup
 
-On first startup (or any calibration with no saved limits) the controller runs **Auto Find** and saves the result. After that, startup and recalibration only move between the saved limits and never drive the servo into the stops. You can redo or override the limits from the console at any time. If automatic setup fails, the LED double-blinks, the status line shows `SERVO NOT SET UP`, and the vent won't move until you set the limits with `A` or `J`.
+The servo has no position feedback, so the controller needs to be told where the vent's CLOSED and OPEN ends are. These travel limits are stored in flash and survive power cycles. After they are set, startup and recalibration only move between them. If no limits are saved, the LED double-blinks, the status line shows `SERVO NOT SET UP (send A, or hold button at power-up)`, and the vent won't move automatically.
 
-**Automatic:** send `A`. The servo moves to mid-travel, measures how the feedback follows it, then creeps toward each end until the feedback stops following (the vent hit a stop). Each limit is pulled in from its stop by about 13% of the measured travel (about 16° on a typical unit). Type either angle and press Enter to check it, then send `W` to save.
+**With the button (teach mode):** starts by itself on any calibration (first startup, short press, wake from standby) when no limits are saved. To redo the limits, hold the button while you plug the controller in, keep holding until the LED stays on (the hold is confirmed after 2 seconds), then let go; or send `A` (**Btn Teach** in the Serial Monitor app). The vent moves to mid-travel (90°), then:
 
-**By hand:** send `J`, step with `+`/`-` (1°) or `>`/`<` (5°) until the vent stops moving (a warning prints when the feedback stops following), back off about 10–15°, and send `C` to mark CLOSED. Repeat at the other end with `O`, then send `W`.
+1. **Set CLOSED** (LED slow flash): tap to move the vent 2° at a time until it is fully closed, then hold the button for 2 seconds (the LED goes solid when the hold registers — let go).
+2. **Set OPEN** (LED double blink): tap until the vent is fully open, then hold for 2 seconds.
 
-**From the button:** hold the button while you plug the controller in, and keep holding while the LED blinks until it stays on (up to about 5 seconds). Auto Find runs after the start-up checks and saves the new limits without a `W`. If it fails, the previously saved limits stay in use.
+A **double-tap** (second press within 0.4 s) reverses direction and then moves; use it if you went too far or the servo turns the opposite way (LED fast-flashes while stepping back). The servo is released after every step, so tapping past the vent's stop doesn't leave it pushing against it: if the vent stops moving you are at the stop — double-tap and tap back until it just moves again, then hold. OPEN must be at least 10° from CLOSED; otherwise the hold is rejected (LED fast-flashes for about 1.5 s) and you keep tapping. Once OPEN is saved the vent moves to closed and startup carries on. There is no timeout. `Q` on the serial console cancels and leaves the saved limits unchanged.
 
-`Q` exits without saving, and `D` deletes the saved limits (the next calibration runs Auto Find again). Limits are stored in flash and survive power cycles. Automatic vent control and the button are paused during setup.
+**From the console (jog mode):** send `J`, step with `+`/`-` (1°) or `>`/`<` (5°), or type an angle and press Enter, until the vent is fully closed, and send `C` to mark CLOSED. If the vent stops moving you are at its stop — step back until it moves again. Repeat at the other end with `O`, then send `W` to save. `Q` exits without saving, `D` deletes the saved limits (the next calibration starts teach mode), and `H` shows help. Automatic vent control and the button are paused during jog mode.
 
 ## Documentation
 

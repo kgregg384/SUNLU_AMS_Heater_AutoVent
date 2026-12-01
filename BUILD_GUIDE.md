@@ -48,13 +48,12 @@ Lay everything out before you start so you're not hunting for parts mid-solder.
 | 1 | Seeed XIAO RP2040 | Main microcontroller |
 | 1 | ADS1115 16-bit ADC Module | Analog-to-digital converter |
 | 1 | ACS758 Current Sensor Module | 50A Hall-effect sensor |
-| 1 | 5V Feedback Servo | **Micro 9g size** (body about 23 × 12 × 32.5 mm), 4-lead with analog position feedback. The BOM part is the DFRobot SER0046 (9g metal-gear servo with analog feedback). A different servo must fit the same micro 9g mount and have a feedback lead |
+| 1 | 5V Micro 9g Servo | **Micro 9g size** (body about 23 × 12 × 32.5 mm). Any standard 3-wire micro 9g servo (signal, +5V, GND) that fits the same mount. A 4-lead feedback servo (the earlier DFRobot SER0046) also works, but its feedback lead isn't used |
 | 1 | 470µF Electrolytic Capacitor | Power filtering (polarized) |
 | 1 | Mini Illuminated Pushbutton | V2.0 lighted power switch (button + status LED). Adafruit 3104 and 3105 are the same button in different colors; either works |
 | 1 | C8 Panel Mount Power Inlet | AC power input |
 | 1 | C7 Power Cable | AC power cable (pre-assembled) |
 | 1 | DC Power Socket for 5V | 5V barrel jack |
-| 1 | Data Cable with Ferrite Core | Servo feedback signal (pre-assembled, kit only) |
 
 **Headers, Terminals & Connectors**
 
@@ -282,7 +281,7 @@ Use **at least 18 AWG** wire anywhere AC current flows, including the path throu
 
 3. **Install the 5V DC socket** (skip this if you're powering over USB-C). Push it through its hole, put the nut on and tighten. Connect its leads to the main board's 2.54mm 2-position screw terminal (5V IN): **red (+) to pin 1, +5V (square pad)**, and **black (−) to pin 2, GND**. With the board mounted in the enclosure as in the video, that puts ground on top and 5V on the bottom. See the [connection map](#connection-map).
 
-4. **Connect the servo** to the 4-pin header (J2), checking that signal, power and ground line up with the silkscreen. Connect the **button** and **LED** leads to their headers. The kit's **data cable with ferrite core** carries the servo feedback signal; install it with the ferrite core in place.
+4. **Connect the servo** to the 4-pin header (J2): pin 1 (the leftmost pin) is the old feedback pin and stays **empty**. Plug the servo's 3-pin lead into the other three pins, matching signal, +5V and GND to the silkscreen. (If you're using a 4-lead feedback servo, its feedback lead isn't used.) Connect the **button** and **LED** leads to their headers.
 
    ![Low-voltage wiring](docs/images/build-guide/20-low-voltage-wiring.jpg)
 
@@ -343,25 +342,34 @@ Use either option:
 
 A cheap or weak USB-C adapter can sag when the servo moves, so use a good one.
 
-On the very first boot the controller **finds the vent's stops automatically** and saves the servo travel limits. The LED flashes while the vent moves slowly to each end, then goes **solid** when it's ready (about 20–30 seconds extra on first boot; later boots take about 10 seconds).
+On the very first boot there are no servo travel limits saved yet, so the controller starts **teach mode** and waits for you to show it where the vent's CLOSED and OPEN ends are. The vent moves to mid-travel, then:
 
-If the LED **double-blinks** instead, the automatic setup failed and the vent won't move until the limits are set. Set them by hand with Jog Mode (below).
+1. **Set CLOSED** (LED flashes slowly): **tap** the button to move the vent 2° at a time until it's fully closed, then **hold** the button for 2 seconds. The LED goes solid when the hold registers; let go.
+2. **Set OPEN** (LED double-blinks): tap until the vent is fully open, then hold for 2 seconds.
 
-### Setting the servo limits by hand (Jog Mode)
+- **Went too far, or the vent moves the wrong way?** **Double-tap** (second press within 0.4 s) to reverse direction and move one step. The LED flashes fast while you're stepping back.
+- **Vent stopped moving?** You're at its stop. The servo is released after every tap, so it doesn't keep pushing against the stop. Double-tap and tap back until the vent just moves again, then hold.
+- **OPEN must be at least 10° from CLOSED.** If it's too close, the hold is rejected (the LED flashes fast for about 1.5 seconds) and you keep tapping.
 
-Use Jog Mode if Auto Find failed (LED double-blinks, status shows `SERVO NOT SET UP`), or if the vent strains at either end or doesn't fully close or open. Jog Mode stops the servo just short of each hard stop so it never stalls there. Automatic vent control and the button are paused while you jog.
+When OPEN is saved, the limits are stored in flash, the vent closes, and the controller finishes calibrating. The LED goes **solid** when it's ready (later boots take about 10 seconds). There's no time limit.
+
+To redo the limits later, hold the button while you plug the controller in, keep holding until the LED stays on (the hold is confirmed after 2 seconds), then let go; teach mode starts after the start-up checks. Over USB you can also click **Btn Teach** (`A`) in the Serial Monitor app, and `Q` cancels without changing the saved limits.
+
+If the LED **double-blinks** when idle, no limits are saved and the vent won't move automatically. Teach them with the button, or set them with Jog Mode (below).
+
+### Setting the servo limits from a computer (Jog Mode)
+
+Use Jog Mode if you'd rather set the limits from the console (status shows `SERVO NOT SET UP` when none are saved), or to fine-tune them if the vent strains at either end or doesn't fully close or open. Automatic vent control and the button are paused while you jog.
 
 Connect over USB-C and open the [Serial Monitor app](SerialMonitor/README.md), then:
 
 1. Click **Jog Mode** (or send `J`).
-2. Step toward the **closed** end with **+1° / −1°** (`+` / `-`) or **+5° / −5°** (`>` / `<`) until the vent stops moving. A warning prints when the feedback stops following.
-3. **Back off about 10–15°** from that stop, then click **Set Closed** (`C`).
+2. Step toward the **closed** end with **+1° / −1°** (`+` / `-`) or **+5° / −5°** (`>` / `<`) until the vent is fully closed. If it stops moving, you're at its stop; step back until it moves again.
+3. Click **Set Closed** (`C`).
 4. Do the same at the **open** end and click **Set Open** (`O`).
-5. Click **Save** (`W`). The controller checks the new limits and returns to automatic control.
+5. Click **Save** (`W`). The controller saves the new limits and returns to automatic control.
 
-**Cancel** (`Q`) leaves without changing anything. **Defaults** (`D`) deletes the saved limits, so the next calibration runs Auto Find again. Saved limits survive power loss.
-
-You can also re-run the automatic search at any time with **Auto Find** (`A`), then **Save** (`W`), or without a computer by holding the button while you plug the controller in. Full details are in [Servo Setup](USER_GUIDE.md#servo-setup).
+**Cancel** (`Q`) leaves without changing anything. **Defaults** (`D`) deletes the saved limits, so the next calibration starts teach mode. Saved limits survive power loss. Full details are in [Servo Setup](USER_GUIDE.md#servo-setup).
 
 ### Learning mode
 

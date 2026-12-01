@@ -79,14 +79,13 @@ physically impossible.
 - **Sample Rate**: Configurable, default 128 SPS
 - **Channels Used**:
   - A0: Current sensor input
-  - A1: Servo feedback input
+  - A1: Unused (was servo position feedback before firmware 3.0.0)
 
 ### 2.4 Servo Motor
 
-- **Type**: Feedback-enabled servo
-- **Control**: PWM signal (standard servo protocol)
+- **Type**: Standard micro 9g hobby servo, 3-wire (signal, +5V, GND). No position feedback is used; a 4-lead feedback servo also works, with its feedback lead unconnected. J2 pin 1 (leftmost) is the feedback pin and is left empty with a 3-wire servo
+- **Control**: PWM signal (standard servo protocol). The PWM output is detached after each move, so the servo is not driven while idle
 - **Position Range**: 0° to 180° commanded; in operation the servo only moves between the saved CLOSED and OPEN travel limits (see Section 11.1)
-- **Feedback**: Analog voltage proportional to position
 - **Operating Voltage**: 5V (separate power supply recommended)
 
 ### 2.5 User Interface
@@ -254,12 +253,12 @@ struct ThresholdData {
 
 | Pattern | Timing | Meaning |
 |---------|--------|---------|
-| SOLID | Continuous on | Normal operation / Phase 1 prep |
+| SOLID | Continuous on | Normal operation / Phase 1 prep / teach-mode hold registered (OK to release) |
 | OFF | Continuous off | Standby mode |
-| FAST FLASH | 100ms on/off | Measuring (learning mode), or servo setup (jog / Auto Find) in progress |
-| SLOW FLASH | 250ms on/off | Calibrating servo |
+| FAST FLASH | 100ms on/off | Measuring (learning mode), jog mode in progress, teach mode with direction reversed, or teach hold rejected (OPEN too close to CLOSED, 1.5 s) |
+| SLOW FLASH | 250ms on/off | Calibrating, or teach mode setting CLOSED |
 | BREATHING | 2s cycle fade | Phase 2 prep (turn dryer ON) |
-| DOUBLE BLINK | 2 blinks, pause, repeat | Servo not set up (no saved travel limits); vent will not move automatically |
+| DOUBLE BLINK | 2 blinks, pause, repeat | Servo not set up (no saved travel limits); vent will not move automatically. In teach mode: setting OPEN |
 | SUCCESS BLINK | 2 quick flashes | Phase complete |
 | COMPLETE BLINK | 3 long flashes | Learning complete |
 
@@ -267,12 +266,14 @@ struct ThresholdData {
 
 | Press Duration | Action | Result |
 |---------------|--------|--------|
-| < 2 seconds | Short press | Recalibrate servo |
+| < 2 seconds | Short press | Full recalibration (Section 11.1) |
 | 2-5 seconds | Long press | Toggle standby mode |
 | > 5 seconds | Very long press | Enter learning mode |
-| Held at power-up for 2 s | Power-up hold | Re-run Auto Find and save the limits |
+| Held at power-up for 2 s | Power-up hold | Start servo teach mode (Section 11.1) |
 
-A power-up hold is confirmed only if the button is down when it is checked (after the serial wait of up to 3 s, so up to about 5 s in total on wall power) and stays down for `BOOT_HOLD_MS` (2000 ms); the LED blinks at 250 ms while the hold is timed and stays on once it is confirmed. Auto Find then runs after the ADS1115 start-up, ACS758 self-test and limit load, and saves the result directly (no `W`). If it fails, the limits are reloaded from flash. A button still held when setup finishes is not counted as a press.
+A power-up hold is confirmed only if the button is down when it is checked (after the serial wait of up to 3 s, so up to about 5 s in total on wall power) and stays down for `BOOT_HOLD_MS` (2000 ms); the LED blinks at 250 ms while the hold is timed and stays on once it is confirmed. Teach mode then runs after the ADS1115 start-up, ACS758 self-test and threshold/limit load, and before the startup calibration; it first waits for the button to be released. If teach mode is cancelled, the previously saved limits (if any) stay in use. A button still held when setup finishes is not counted as a press.
+
+In teach mode the button has its own gestures (tap, double-tap, hold); see Section 11.1.
 
 ## 5. Timing Specifications
 
@@ -311,16 +312,16 @@ A power-up hold is confirmed only if the button is down when it is checked (afte
 |---------|--------|
 | `O` or `o` | Open vent |
 | `C` or `c` | Close vent |
-| `R` or `r` | Recalibrate servo |
-| `F` or `f` | Read servo feedback |
 | `S` or `s` | Toggle standby mode |
 | `L` or `l` | Enter learning mode |
 | `0-180` | Move servo to specific angle (not limited by the travel limits) |
-| `A` or `a` | Servo setup: auto-find the stops |
+| `A` or `a` | Servo setup: button teach mode (refused during learning mode or standby) |
 | `J` or `j` | Servo setup: jog mode |
 | `?` | Show the command menu |
 
-In setup (jog) mode: `+`/`-` step 1°, `>`/`<` step 5°, `0-180` + Enter go to an angle, `C`/`O` mark the CLOSED/OPEN limit, `W` save and exit, `Q` exit without saving, `A` auto-find, `D` delete saved limits, `F` read feedback, `H`/`?` help. Automatic vent control and the button are paused in setup mode.
+In jog mode: `+`/`-` step 1°, `>`/`<` step 5°, `0-180` + Enter go to an angle, `C`/`O` mark the CLOSED/OPEN limit, `W` save and exit, `Q` exit without saving, `D` delete saved limits, `H`/`?` help. Automatic vent control and the button are paused in jog mode.
+
+In teach mode: `Q` cancels without changing the saved limits; all other input is from the button.
 
 ## 8. Power Requirements
 
@@ -351,23 +352,39 @@ In setup (jog) mode: `+`/`-` step 1°, `>`/`<` step 5°, `0-180` + Enter go to a
 
 ### 11.1 Servo Travel Limits and Calibration
 
-The servo never drives into the vent's hard stops in normal operation. It moves only between a saved CLOSED and OPEN angle, stored in flash (`ServoLimitsData`, with `HARDWARE_VERSION` in its magic number so v1 limits are ignored by v2 firmware and vice versa).
+The servo has no position feedback. It moves only between a saved CLOSED and OPEN angle set by the user (button teach mode or jog mode), stored in flash (`ServoLimitsData`, with `HARDWARE_VERSION` in its magic number so v1 limits are ignored by v2 firmware and vice versa). The PWM output is detached after every move.
 
-**Calibration** (startup, short button press, wake from standby, `R`):
-1. If no limits are saved, run Auto Find (below) and save the result
-2. Move to the CLOSED limit and record the feedback voltage
-3. Move to the OPEN limit and record the feedback voltage
-4. Return to CLOSED and create a linear mapping between feedback and position
+**Calibration** (startup, short button press, wake from standby):
+1. If no limits are saved, run teach mode (below)
+2. Move to the CLOSED limit
+3. Measure the current-sensor offset (Section 4.2.1)
 
-If no limits can be found, the vent is not moved automatically, `O`/`C` refuse to move it, the LED double-blinks, and the status line shows `SERVO NOT SET UP`.
+There is no feedback measurement, so calibration no longer sweeps CLOSED → OPEN → CLOSED. If no limits are saved (teach mode cancelled), the vent is not moved automatically, `O`/`C` refuse to move it, the LED double-blinks, and the status line shows `SERVO NOT SET UP (send A, or hold button at power-up)`.
 
-**Auto Find** (first startup with no saved limits, the `A` command, or holding the button at power-up):
-1. Move to 90° and measure the free-travel feedback slope between 80° and 100°, approaching both from the same direction to take up gear slack. Abort if the slope is below 0.0003 per degree (feedback not following)
-2. From 90°, step 2° every 120ms toward each end. Track how far the shaft lags the command, using the measured slope
-3. A lag above 5° on two consecutive steps is a stop. Return to 90° immediately. If the servo reaches 0° or 180° first, that end has no stop
-4. Pull each limit in from its end by 12.7% of the stop-to-stop travel (`SERVO_STOP_BACKOFF_PCT`)
+**Teach mode** (`runTeachMode`; any calibration with no saved limits, the `A` command, or holding the button at power-up for `BOOT_HOLD_MS` = 2000 ms):
 
-**Jog mode** (`J`) lets the user set or adjust the limits by hand; see Section 7.3.
+| Constant | Value | Purpose |
+|----------|-------|---------|
+| `TEACH_STEP_DEG` | 2° | Servo step per tap |
+| `TEACH_STEP_HOLD_MS` | 250 ms | Drive time per step before the servo is detached |
+| `DOUBLE_TAP_MS` | 400 ms | A second press within this time after release is a double-tap |
+| `TEACH_SAVE_HOLD_MS` | 2000 ms | Press held this long saves the current end |
+| `MIN_LIMIT_SPAN_DEG` | 10° | Minimum distance between CLOSED and OPEN |
+| `BUTTON_DEBOUNCE_MS` | 30 ms | Button debounce in teach mode |
+
+1. Wait for the button to be released (it may still be down from a power-up hold), then move to 90° (mid-travel).
+2. **Step 1 — CLOSED.** The initial direction is toward the hardware-version default CLOSED angle. Each button event is classified as:
+   - **Hold**: still pressed after `TEACH_SAVE_HOLD_MS`. The LED goes solid at that moment (OK to release) and the event completes on release.
+   - **Double-tap**: released, then pressed again within `DOUBLE_TAP_MS`; completes on the second release. Reverses the direction, then steps.
+   - **Tap**: released with no second press within `DOUBLE_TAP_MS`. Steps `TEACH_STEP_DEG` in the current direction.
+   
+   Each step drives the servo for `TEACH_STEP_HOLD_MS` and then detaches it, so stepping past the vent's mechanical stop does not leave the servo stalled against it. A step that would leave 0–180° is refused. A hold saves the current angle as CLOSED.
+3. **Step 2 — OPEN.** The direction resets to point away from CLOSED across 90° (if CLOSED is exactly 90°, opposite to the initial CLOSED direction). Taps and double-taps work as in step 1. On a hold, if |OPEN − CLOSED| < `MIN_LIMIT_SPAN_DEG` the hold is rejected (LED fast flash for 1.5 s) and stepping continues; otherwise both limits are saved to flash and the vent moves to CLOSED.
+4. `Q` on the serial console cancels at any point; saved limits are unchanged. There is no timeout.
+
+LED in teach mode: slow flash while setting CLOSED, double blink while setting OPEN, fast flash while the direction is reversed from the current end's starting direction, solid when a hold has registered.
+
+**Jog mode** (`J`) lets the user set or adjust the limits from the console; see Section 7.3. It starts at 90°, each move detaches the servo afterwards, and `W` requires both limits marked and at least `MIN_LIMIT_SPAN_DEG` apart.
 
 ### 11.2 Current Threshold Learning
 See Section 4.5 for detailed algorithm.
@@ -375,8 +392,7 @@ See Section 4.5 for detailed algorithm.
 ## 12. Error Handling
 
 - **ADS1115 Not Found**: System halts with error message
-- **Servo Feedback Out of Range**: Warning message, continues operation
-- **Servo Setup Fails** (feedback not following the servo): Limits not saved, vent not moved automatically, LED double-blinks until limits are set with `A` or `J`
+- **No Servo Limits Saved** (teach mode cancelled with `Q`, or limits deleted with `D`): Vent not moved automatically, LED double-blinks until limits are set with teach mode (`A` or power-up hold) or `J`
 - **EEPROM Read Invalid**: Uses default thresholds
 - **Button Stuck**: No specific handling (could add timeout)
 
