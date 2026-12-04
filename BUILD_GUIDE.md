@@ -48,7 +48,7 @@ Lay everything out before you start so you're not hunting for parts mid-solder.
 | 1 | Seeed XIAO RP2040 | Main microcontroller |
 | 1 | ADS1115 16-bit ADC Module | Analog-to-digital converter |
 | 1 | ACS758 Current Sensor Module | 50A Hall-effect sensor |
-| 1 | 5V Micro 9g Servo | **Micro 9g size** (body about 23 × 12 × 32.5 mm). Any standard 3-wire micro 9g servo (signal, +5V, GND) that fits the same mount. A 4-lead feedback servo (the earlier DFRobot SER0046) also works, but its feedback lead isn't used |
+| 1 | 5V Micro 9g Servo | **Micro 9g size** (body about 23 × 12 × 32.5 mm). Any standard **positional** 3-wire micro 9g servo (signal, +5V, GND), 180° or 270° type, that fits the same mount. **Not** a 360°/continuous-rotation servo: many 9g servos are sold in look-alike 180° and 360° versions, and a continuous one only spins and can't be positioned. A 4-lead feedback servo (the earlier DFRobot SER0046) also works, but its feedback lead isn't used |
 | 1 | 470µF Electrolytic Capacitor | Power filtering (polarized) |
 | 1 | Mini Illuminated Pushbutton | V2.0 lighted power switch (button + status LED). Adafruit 3104 and 3105 are the same button in different colors; either works |
 | 1 | C8 Panel Mount Power Inlet | AC power input |
@@ -344,16 +344,17 @@ A cheap or weak USB-C adapter can sag when the servo moves, so use a good one.
 
 On the very first boot there are no servo travel limits saved yet, so the controller starts **teach mode** and waits for you to show it where the vent's CLOSED and OPEN ends are. The vent moves to mid-travel, then:
 
-1. **Set CLOSED** (LED flashes slowly): **tap** the button to move the vent 2° at a time until it's fully closed, then **hold** the button for 2 seconds. The LED goes solid when the hold registers; let go.
-2. **Set OPEN** (LED double-blinks): tap until the vent is fully open, then hold for 2 seconds.
+1. **Set CLOSED** (LED flashes slowly): **hold** the button to move the vent. It moves while you hold (about 25° per second) and stops when you let go. When it's fully closed, **double-tap** (second press within 0.5 s) to save. The LED stays solid for 1 second to confirm.
+2. **Set OPEN** (LED double-blinks, then pauses): hold to move the vent until it's fully open, then double-tap to save.
 
-- **Went too far, or the vent moves the wrong way?** **Double-tap** (second press within 0.4 s) to reverse direction and move one step. The LED flashes fast while you're stepping back.
-- **Vent stopped moving?** You're at its stop. The servo is released after every tap, so it doesn't keep pushing against the stop. Double-tap and tap back until the vent just moves again, then hold.
-- **OPEN must be at least 10° from CLOSED.** If it's too close, the hold is rejected (the LED flashes fast for about 1.5 seconds) and you keep tapping.
+- **Moving the wrong way, or went too far?** Let go and **hold again**. Each new hold reverses direction, like a garage door. The first hold in step 1 goes the default way for your hardware version, which may be wrong for your servo; the first hold in step 2 heads away from where CLOSED was saved.
+- **Fine adjustment:** a **tap** (quick press) nudges the vent 1° in the same direction as the last movement. A tap never reverses.
+- **Vent doesn't move while you hold?** It's probably already at its stop in that direction. Let go and hold again.
+- **OPEN must be at least 10° from CLOSED.** If it's too close, the save is rejected (the LED flashes fast for about 1.5 seconds) and you keep going.
 
 When OPEN is saved, the limits are stored in flash, the vent closes, and the controller finishes calibrating. The LED goes **solid** when it's ready (later boots take about 10 seconds). There's no time limit.
 
-To redo the limits later, hold the button while you plug the controller in, keep holding until the LED stays on (the hold is confirmed after 2 seconds), then let go; teach mode starts after the start-up checks. Over USB you can also click **Btn Teach** (`A`) in the Serial Monitor app, and `Q` cancels without changing the saved limits.
+To redo the limits later, hold the button while you plug the controller in, keep holding while the LED blinks until it stays on (the hold is confirmed after 2 seconds; it can take up to about 5 seconds from plugging in), then let go; teach mode starts after the start-up checks. Over USB you can also click **Btn Teach** (`A`) in the Serial Monitor app, and `Q` cancels without changing the saved limits.
 
 If the LED **double-blinks** when idle, no limits are saved and the vent won't move automatically. Teach them with the button, or set them with Jog Mode (below).
 
@@ -369,7 +370,7 @@ Connect over USB-C and open the [Serial Monitor app](SerialMonitor/README.md), t
 4. Do the same at the **open** end and click **Set Open** (`O`).
 5. Click **Save** (`W`). The controller saves the new limits and returns to automatic control.
 
-**Cancel** (`Q`) leaves without changing anything. **Defaults** (`D`) deletes the saved limits, so the next calibration starts teach mode. Saved limits survive power loss. Full details are in [Servo Setup](USER_GUIDE.md#servo-setup).
+**Cancel** (`Q`) leaves without changing anything. **Defaults** (`D`) deletes the saved limits, so teach mode starts at the next power-up or wake from standby. Saved limits survive power loss. Full details are in [Servo Setup](USER_GUIDE.md#servo-setup).
 
 ### Learning mode
 
@@ -396,6 +397,7 @@ With learning complete, verify normal operation:
 | Turn the heater on | **Open** |
 | Turn the heat off, fan still running | **Stay open**, then close after 3 minutes if the fan is still running |
 | Turn the heater fully off (heat and fan) | **Close right away** |
+| Press the button once (short press) | **Open or close** by hand; the LED blinks 1 s on / 1 s off (manual mode). Press again to put it back and return to automatic control |
 
 If something doesn't behave, see [Troubleshooting](USER_GUIDE.md#7-troubleshooting). The [Serial Monitor app](SerialMonitor/README.md) shows live current readings and the controller's state, which makes problems much easier to diagnose.
 

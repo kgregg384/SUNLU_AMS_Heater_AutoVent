@@ -93,7 +93,7 @@
 #define ADS_CH_CURRENT   0   // ACS758 -> ADS A0
 
 static const float ADS_LSB_V     = 0.000125f;   // ADS1115 @ GAIN_ONE (±4.096V range)
-static const float SENS_V_PER_A  = 0.040f;      // ACS758 LCB-050B @ 5V ≈ 40 mV/A
+static const float SENS_V_PER_A_5V = 0.040f;    // ACS758 LCB-050B @ 5V ≈ 40 mV/A (ratiometric)
 static const uint32_t SAMPLE_MS  = 500;         // Sample for 500ms (~30 AC cycles @ 60Hz)
 static const uint32_t OFFSET_MEASURE_MS = 5000; // 5 seconds to measure offset at startup
 static const uint32_t ROLLING_AVG_MS = 30000;   // 30 second rolling average window
@@ -117,11 +117,15 @@ static const float IDLE_THRESHOLD        = 0.080f;  // Below this = completely i
 // The ADS1115 runs off 3.3V, so anything it reads clamps near 3.3V regardless
 // of the +/-4.096V GAIN_ONE full scale.
 //
-// NOTE: verify ACS_VQ_NOMINAL against a real board before trusting the PASS
-// window - if this sensor is a UNIdirectional variant the quiescent point is
+// Two boards exist: the separate ACS758 module runs on 5V (idle ~2.50V), the
+// PCB with the integrated ACS758 runs it on 3.3V (idle ~1.65V). The self-test
+// picks whichever supply the idle voltage is closer to and scales the
+// sensitivity to match (the output is ratiometric to the supply).
+//
+// NOTE: if this sensor is a UNIdirectional variant the quiescent point is
 // ~0.12*Vcc (~0.6V) instead, and every reading below will look like a fault.
-static const float ACS_VCC_NOMINAL   = 5.000f;                    // ACS758 supply rail
-static const float ACS_VQ_NOMINAL    = ACS_VCC_NOMINAL * 0.5f;    // Expected idle output (bidirectional)
+static const float ACS_VCC_MODULE     = 5.000f;  // Separate ACS758 module
+static const float ACS_VCC_INTEGRATED = 3.300f;  // ACS758 on the main PCB
 static const float ACS_VQ_TOL        = 0.350f;  // +/- window around Vq counted as healthy
 static const float ACS_V_DEAD_LOW    = 0.200f;  // Below this = dead short / no signal
 static const float ACS_V_RAIL_HIGH   = 3.200f;  // Above this = pinned at the ADS 3.3V rail
@@ -140,6 +144,10 @@ enum AcsTestResult {
 };
 
 AcsTestResult g_acsTestResult = ACS_PASS;
+
+// Detected sensor supply and the matching sensitivity (set by the self-test)
+float g_acsVcc = ACS_VCC_MODULE;
+float g_sensVPerA = SENS_V_PER_A_5V;
 
 // Default closed/open angles for each hardware version (full servo sweep).
 // Only used for manual moves until the servo travel limits are set up.
@@ -163,6 +171,12 @@ AcsTestResult g_acsTestResult = ACS_PASS;
 
 // Last angle written to the servo (jog and teach mode start from here)
 static int g_servoDeg = SERVO_CLOSED_DEG;
+// False until the first move after power-up: the shaft's real position is
+// unknown then, so that move can't be ramped from g_servoDeg.
+static bool g_servoPosKnown = false;
+
+// Open/close speed: one degree every SERVO_RAMP_MS_PER_DEG (10 ms = 100 deg/s)
+static const uint32_t SERVO_RAMP_MS_PER_DEG = 10;
 
 // User-set travel limits from teach or jog mode (used instead of the hardware defaults when saved)
 bool g_servoLimitsSaved = false;
@@ -178,13 +192,13 @@ int g_jogClosedDeg = -1;   // Marked but not yet saved (-1 = not marked)
 int g_jogOpenDeg = -1;
 
 // Button teach mode settings
-static const int TEACH_STEP_DEG = 2;            // One tap moves the servo this far
-static const uint32_t TEACH_STEP_HOLD_MS = 250; // Drive time per step before releasing the servo
-static const uint32_t DOUBLE_TAP_MS = 400;      // Second press within this = double-tap
-static const uint32_t TEACH_SAVE_HOLD_MS = 2000;// Hold this long to save the current end
+static const int TEACH_STEP_DEG = 1;            // One tap nudges the servo this far
+static const uint32_t TEACH_STEP_HOLD_MS = 250; // Drive time per nudge before releasing the servo
+static const uint32_t TEACH_HOLD_START_MS = 400;// Held longer than this = move while held
+static const uint32_t TEACH_MOVE_MS = 40;       // 1 deg per 40 ms while held (~25 deg/s)
+static const uint32_t DOUBLE_TAP_MS = 500;      // Second press within this = double-tap (save)
 static const uint32_t BUTTON_DEBOUNCE_MS = 30;
 // Declared up here so the Arduino-generated function prototypes can see them
-enum TeachEvent { TEACH_TAP, TEACH_DOUBLE_TAP, TEACH_HOLD, TEACH_CANCEL };
 enum WaitResult { WAIT_OK, WAIT_TIMEOUT, WAIT_CANCEL };
 
 // ----------------- Globals -----------------
@@ -206,6 +220,13 @@ bool g_ventOpen = false;
 bool g_heaterWasOn = false;
 uint32_t g_ventCloseDelayStart = 0;
 bool g_ventClosePending = false;
+
+// Manual vent control (button short press, serial O/C). Holds until the
+// dryer's heater or fan state changes, then automatic control resumes.
+bool g_manualOverride = false;
+bool g_manualHeaterAt = false;
+bool g_manualFanAt = false;
+bool g_autoVentOpen = false;   // Where automatic control had the vent when manual mode began
 static const uint32_t VENT_CLOSE_DELAY_MS = 180000;  // 3 minute delay before closing
 
 // Device state detection (global so they can be reset during calibration)
@@ -272,6 +293,7 @@ enum LEDPattern {
   LED_BREATHING,       // Slow breathing pattern
   LED_SUCCESS_BLINK,   // 2 quick flashes
   LED_COMPLETE_BLINK,  // 3 long flashes
+  LED_MANUAL,          // 1s on / 1s off - vent under manual control
   LED_OFF
 };
 LEDPattern g_ledPattern = LED_SOLID;
@@ -397,6 +419,13 @@ void updateLEDPattern() {
       } else {
         g_ledPatternStart = now;
       }
+      break;
+
+    case LED_MANUAL:  // 1s on / 1s off
+      digitalWrite(LED_PIN, (elapsed % 2000) < 1000 ? HIGH : LOW);
+      #ifdef BOARD_SAMD21
+        digitalWrite(LED_BUILTIN, (elapsed % 2000) < 1000 ? HIGH : LOW);
+      #endif
       break;
 
     case LED_BREATHING:  // Slow breathing pattern using PWM
@@ -535,7 +564,7 @@ float measureIrmsOver(uint32_t ms) {
   double var = M2 / (n - 1);
   double vrms_ac = sqrt(fmax(0.0, var));
 
-  return (float)(vrms_ac / SENS_V_PER_A);
+  return (float)(vrms_ac / g_sensVPerA);
 }
 
 // Calculate voltage offset by averaging readings over a period
@@ -620,18 +649,26 @@ AcsTestResult runAcsSelfTest(bool verbose) {
   float vMean = (float)(sum / ACS_TEST_SAMPLES);
   float vPkPk = vMax - vMin;
 
+  // --- Which board: sensor on 3.3V or 5V? Pick the closer idle point ---
+  if (vMean >= ACS_V_DEAD_LOW && vMean <= ACS_V_RAIL_HIGH) {
+    g_acsVcc = (fabsf(vMean - ACS_VCC_INTEGRATED * 0.5f) < fabsf(vMean - ACS_VCC_MODULE * 0.5f))
+               ? ACS_VCC_INTEGRATED : ACS_VCC_MODULE;
+    g_sensVPerA = SENS_V_PER_A_5V * g_acsVcc / ACS_VCC_MODULE;
+  }
+  const float vq = g_acsVcc * 0.5f;  // Expected idle output (bidirectional)
+
   // --- Verdict, worst fault wins ---
   AcsTestResult result;
   if (vMean < ACS_V_DEAD_LOW) {
     result = ACS_FAIL_LOW;
   } else if (vMean > ACS_V_RAIL_HIGH) {
     result = ACS_FAIL_HIGH;
-  } else if (fabsf(vMean - ACS_VQ_NOMINAL) > ACS_V_IMPOSSIBLE) {
+  } else if (fabsf(vMean - vq) > ACS_V_IMPOSSIBLE) {
     // The dryer is an AC load, so its current averages to zero over many cycles
     // and does NOT move the DC mean. A mean this far from Vq is a wiring fault,
     // not a measurement - it is safe to call this a hard failure.
     result = ACS_FAIL_BIAS;
-  } else if (fabsf(vMean - ACS_VQ_NOMINAL) > ACS_VQ_TOL) {
+  } else if (fabsf(vMean - vq) > ACS_VQ_TOL) {
     result = ACS_WARN_OFF_NOMINAL;
   } else if (vPkPk > ACS_NOISE_MAX_V) {
     result = ACS_WARN_NOISY;
@@ -643,14 +680,19 @@ AcsTestResult runAcsSelfTest(bool verbose) {
     Serial.print(F("  A0 idle bias : "));
     Serial.print(vMean, 4);
     Serial.print(F("V (expect "));
-    Serial.print(ACS_VQ_NOMINAL, 3);
+    Serial.print(vq, 3);
     Serial.print(F("V +/- "));
     Serial.print(ACS_VQ_TOL, 2);
     Serial.println(F("V)"));
 
-    Serial.print(F("  Implied Vcc  : "));
+    Serial.print(F("  Sensor supply: "));
+    Serial.print(g_acsVcc, 1);
+    Serial.print(g_acsVcc < 4.0f ? F("V (integrated ACS758)") : F("V (separate ACS758 module)"));
+    Serial.print(F(", implied "));
     Serial.print(vMean * 2.0f, 3);
-    Serial.println(F("V   <- sanity-check the 5V sensor rail"));
+    Serial.print(F("V, "));
+    Serial.print(g_sensVPerA * 1000.0f, 1);
+    Serial.println(F(" mV/A"));
 
     Serial.print(F("  Noise pk-pk  : "));
     Serial.print(vPkPk * 1000.0f, 1);
@@ -674,12 +716,12 @@ AcsTestResult runAcsSelfTest(bool verbose) {
       case ACS_WARN_OFF_NOMINAL:
         Serial.println(F("WARN - bias present but off-nominal"));
         Serial.println(F("    Sensor is connected, but not parked where expected."));
-        Serial.println(F("    Check: 5V rail sagging, a divider on VOUT, DC current"));
+        Serial.println(F("    Check: sensor supply sagging, a divider on VOUT, DC"));
         Serial.println(F("    through the sense conductor, or a UNIdirectional part."));
         break;
       case ACS_FAIL_LOW:
         Serial.println(F("FAIL - A0 is at/near 0V"));
-        Serial.println(F("    No signal reaching the ADC. Check: ACS758 5V supply,"));
+        Serial.println(F("    No signal reaching the ADC. Check: ACS758 supply,"));
         Serial.println(F("    sensor GND, VOUT shorted to GND, or a solder bridge."));
         break;
       case ACS_FAIL_BIAS:
@@ -729,13 +771,23 @@ float getRollingAverage() {
 
 // Move servo to position (degrees) and detach
 void moveServo(int degrees) {
+  if (!g_servoPosKnown) g_servoDeg = degrees;  // Unknown start: go straight there
+  servo.write(g_servoDeg);  // Resume from the last position (no jump on attach)
   if (!servo.attached()) {
     servo.attach(SERVO_PWM_PIN);
     delay(50);
   }
 
+  // Ramp one degree at a time so the vent moves slowly
+  int dir = (degrees > g_servoDeg) ? 1 : -1;
+  while (g_servoDeg != degrees) {
+    g_servoDeg += dir;
+    servo.write(g_servoDeg);
+    delay(SERVO_RAMP_MS_PER_DEG);
+  }
   servo.write(degrees);
   g_servoDeg = degrees;
+  g_servoPosKnown = true;
   Serial.print(F("Servo moved to "));
   Serial.print(degrees);
   Serial.println(F(" degrees"));
@@ -792,10 +844,56 @@ void printServoSetupNotice() {
   Serial.println(F("*** Send 'A' to teach the ends with the button, or 'J' to jog ***\n"));
 }
 
+// Leave manual vent control (automatic control decides from here on)
+void clearManualOverride() {
+  g_manualOverride = false;
+}
+
+// Manually open or close the vent (button short press, serial O/C).
+// It stays there until the dryer's heater or fan state changes.
+void setManualVent(bool open) {
+  if (!g_servoLimitsSaved) {
+    printServoSetupNotice();
+    return;
+  }
+  if (!g_systemOn) {
+    Serial.println(F("In standby - hold the button 2 s (or send S) to wake first."));
+    return;
+  }
+  if (g_learningPhase != LEARN_NONE) {
+    Serial.println(F("Finish learning mode first."));
+    return;
+  }
+
+  if (!g_manualOverride) {
+    g_autoVentOpen = g_ventOpen;  // Remember where automatic control had it
+  }
+
+  if (open) openVent();
+  else closeVent();
+  g_ventOpen = open;
+
+  // Putting the vent back where automatic control had it ends manual mode
+  if (g_manualOverride && open == g_autoVentOpen) {
+    clearManualOverride();
+    setLEDPattern(LED_SOLID);
+    Serial.println(F("Vent back where automatic control had it - automatic control resumed"));
+    return;
+  }
+
+  // (A pending cooldown close keeps its timer; it's skipped while manual.)
+  g_manualOverride = true;
+  g_manualHeaterAt = g_heaterOn;
+  g_manualFanAt = g_fanOn;
+  setLEDPattern(LED_MANUAL);
+  Serial.println(F("MANUAL - vent stays put until the dryer's heater or fan turns on or off"));
+}
+
 // Run full calibration (servo + current offset)
-// Called at startup and when button is pressed
+// Called at startup and when waking from standby
 void runFullCalibration() {
   g_calibrated = false;  // Mark as not calibrated
+  clearManualOverride();
 
   Serial.println(F("\n========================================"));
   Serial.println(F("FULL CALIBRATION STARTING"));
@@ -857,6 +955,7 @@ void runFullCalibration() {
 
 // Enter standby mode - close vent, turn off LED, stop monitoring
 void enterStandbyMode() {
+  clearManualOverride();
   Serial.println(F("\n========================================"));
   Serial.println(F("ENTERING STANDBY MODE"));
   Serial.println(F("========================================"));
@@ -999,6 +1098,7 @@ void stepServoTo(int deg, uint32_t holdMs) {
   }
   servo.write(deg);
   g_servoDeg = deg;
+  g_servoPosKnown = true;
   delay(holdMs);
   servo.detach();
 }
@@ -1140,16 +1240,21 @@ void handleJogCommand(char ch) {
 
 // ----------------- Button Teach Mode -----------------
 // Sets the vent's CLOSED and OPEN ends with the button, no console needed.
-//   Tap         - step the servo TEACH_STEP_DEG in the current direction
-//   Double-tap  - reverse direction, then step (use this after going too far)
-//   Hold 2s     - save this end (CLOSED first, then OPEN)
-// Sending Q on the serial console cancels without changing the saved limits.
+//   Hold        - the vent moves while the button is held and stops on release.
+//                 The first hold in a step goes the expected way; each later
+//                 hold reverses (like a garage door), so a wrong direction is
+//                 fixed by letting go and holding again.
+//   Tap         - nudge TEACH_STEP_DEG the same way as the last movement
+//   Double-tap  - save this end (CLOSED first, then OPEN)
+// The OPEN step's first hold heads away from where CLOSED was saved
+// (relative to the 90 deg start point). Sending Q on the serial console cancels without changing the
+// saved limits.
 //
 // LED while teaching:
 //   Slow flash   - setting the CLOSED end
 //   Double blink - setting the OPEN end
-//   Fast flash   - direction reversed (stepping back toward the middle)
-//   Solid        - hold registered, OK to let go
+//   Solid        - vent moving, or an end was just saved
+//   Fast flash   - OPEN too close to CLOSED, not saved
 
 // Wait until the button has settled in the wanted state (pressed or released).
 // Keeps the LED pattern running. timeoutMs = 0 waits forever.
@@ -1176,58 +1281,66 @@ static WaitResult waitForButton(bool pressed, uint32_t timeoutMs) {
   }
 }
 
-// Block until the next tap, double-tap or hold
-static TeachEvent waitForTeachEvent() {
-  if (waitForButton(true, 0) == WAIT_CANCEL) return TEACH_CANCEL;
-
-  // Still down after TEACH_SAVE_HOLD_MS = hold
-  WaitResult r = waitForButton(false, TEACH_SAVE_HOLD_MS);
-  if (r == WAIT_CANCEL) return TEACH_CANCEL;
-  if (r == WAIT_TIMEOUT) {
-    setLEDPattern(LED_SOLID);  // Hold registered - OK to let go
-    updateLEDPattern();
-    if (waitForButton(false, 0) == WAIT_CANCEL) return TEACH_CANCEL;
-    return TEACH_HOLD;
-  }
-
-  // Released: a second press soon after makes it a double-tap
-  r = waitForButton(true, DOUBLE_TAP_MS);
-  if (r == WAIT_CANCEL) return TEACH_CANCEL;
-  if (r == WAIT_OK) {
-    if (waitForButton(false, 0) == WAIT_CANCEL) return TEACH_CANCEL;
-    return TEACH_DOUBLE_TAP;
-  }
-  return TEACH_TAP;
+static void setTeachLED(bool settingOpen) {
+  setLEDPattern(settingOpen ? LED_DOUBLE_BLINK : LED_SLOW_FLASH);
 }
 
-static void setTeachLED(bool settingOpen, bool reversed) {
-  if (reversed) setLEDPattern(LED_FAST_FLASH);
-  else setLEDPattern(settingOpen ? LED_DOUBLE_BLINK : LED_SLOW_FLASH);
-}
-
-static void printTeachPosition(bool settingOpen, int dir) {
+static void printTeachPosition(bool settingOpen) {
   Serial.print(F("Teach "));
   Serial.print(settingOpen ? F("OPEN") : F("CLOSED"));
   Serial.print(F(": "));
   Serial.print(g_servoDeg);
-  Serial.print(F(" deg, next tap goes "));
+  Serial.println(F(" deg"));
+}
+
+// Show a solid LED for ms (confirmation)
+static void teachConfirmLED(uint32_t ms) {
+  setLEDPattern(LED_SOLID);
+  uint32_t t = millis();
+  while (millis() - t < ms) updateLEDPattern();
+}
+
+// Move in dir while the button stays down. Returns false if cancelled.
+static bool teachMoveWhileHeld(int dir) {
+  Serial.print(F("Moving "));
   Serial.println(dir > 0 ? '+' : '-');
+  setLEDPattern(LED_SOLID);
+  servo.write(g_servoDeg);
+  if (!servo.attached()) servo.attach(SERVO_PWM_PIN);
+  servo.write(g_servoDeg);
+
+  while (true) {
+    WaitResult r = waitForButton(false, TEACH_MOVE_MS);
+    if (r == WAIT_CANCEL) {
+      servo.detach();
+      return false;
+    }
+    if (r == WAIT_OK) break;  // Released
+    int target = g_servoDeg + dir;
+    if (target < 0 || target > 180) continue;  // End of servo range - wait for release
+    g_servoDeg = target;
+    servo.write(target);
+  }
+
+  delay(150);  // Let the servo finish the last step
+  servo.detach();
+  return true;
 }
 
 // Returns true if new limits were saved. Blocks until done or cancelled.
 bool runTeachMode() {
-  // Direction that normally leads toward CLOSED. A servo that turns the other
-  // way just needs a double-tap to reverse.
+  // Direction that usually leads toward CLOSED. Servos differ, so this is only
+  // the first guess: holding again reverses.
   const int closedDir = (DEFAULT_CLOSED_DEG > DEFAULT_OPEN_DEG) ? 1 : -1;
 
   Serial.println(F("\n========================================"));
   Serial.println(F("SERVO TEACH MODE"));
   Serial.println(F("========================================"));
-  Serial.println(F("  Tap        - step the vent"));
-  Serial.println(F("  Double-tap - reverse direction (if you went too far)"));
-  Serial.println(F("  Hold 2s    - save this end"));
+  Serial.println(F("  Hold       - move the vent (let go to stop; hold again to reverse)"));
+  Serial.println(F("  Tap        - nudge 1 deg the same way"));
+  Serial.println(F("  Double-tap - save this end"));
   Serial.println(F("  Q (serial) - cancel"));
-  Serial.println(F("Step 1: tap until the vent is fully CLOSED, then hold."));
+  Serial.println(F("Step 1: move the vent until it is fully CLOSED, then double-tap."));
 
   // If the button is still down (held at power-up), wait for it to be let go
   if (waitForButton(false, 0) == WAIT_CANCEL) {
@@ -1236,64 +1349,72 @@ bool runTeachMode() {
   }
 
   bool settingOpen = false;
-  int stageDir = closedDir;  // Direction toward the end being set
-  int dir = stageDir;
+  int dir = closedDir;          // Direction of the next hold / tap
+  bool heldThisStep = false;    // First hold in a step keeps dir; later holds reverse
   int closedDeg = -1;
 
   stepServoTo(90, 800);  // Start mid-travel
-  setTeachLED(settingOpen, false);
-  printTeachPosition(settingOpen, dir);
+  setTeachLED(settingOpen);
+  printTeachPosition(settingOpen);
 
   while (true) {
-    TeachEvent ev = waitForTeachEvent();
+    if (waitForButton(true, 0) == WAIT_CANCEL) break;
 
-    if (ev == TEACH_CANCEL) {
-      Serial.println(F("\nTeach cancelled - limits unchanged\n"));
-      return false;
-    }
-
-    if (ev == TEACH_TAP || ev == TEACH_DOUBLE_TAP) {
-      if (ev == TEACH_DOUBLE_TAP) {
-        dir = -dir;
-        setTeachLED(settingOpen, dir != stageDir);
-        Serial.println(F("Direction reversed"));
-      }
-      int target = g_servoDeg + dir * TEACH_STEP_DEG;
-      if (target < 0 || target > 180) {
-        Serial.println(F("End of servo range - double-tap to go back"));
-        continue;
-      }
-      stepServoTo(target, TEACH_STEP_HOLD_MS);
-      printTeachPosition(settingOpen, dir);
+    // Still down after TEACH_HOLD_START_MS = hold to move
+    WaitResult r = waitForButton(false, TEACH_HOLD_START_MS);
+    if (r == WAIT_CANCEL) break;
+    if (r == WAIT_TIMEOUT) {
+      if (heldThisStep) dir = -dir;
+      heldThisStep = true;
+      if (!teachMoveWhileHeld(dir)) break;
+      setTeachLED(settingOpen);
+      printTeachPosition(settingOpen);
       continue;
     }
 
-    // TEACH_HOLD: save this end
+    // Short press: a second press soon after makes it a double-tap (save)
+    r = waitForButton(true, DOUBLE_TAP_MS);
+    if (r == WAIT_CANCEL) break;
+    if (r == WAIT_TIMEOUT) {
+      // Single tap: nudge
+      int target = g_servoDeg + dir * TEACH_STEP_DEG;
+      if (target >= 0 && target <= 180) stepServoTo(target, TEACH_STEP_HOLD_MS);
+      printTeachPosition(settingOpen);
+      continue;
+    }
+    if (waitForButton(false, 0) == WAIT_CANCEL) break;
+
+    // Double-tap: save this end
     if (!settingOpen) {
       closedDeg = g_servoDeg;
+      teachConfirmLED(1000);
       Serial.print(F("CLOSED set at "));
       Serial.print(closedDeg);
       Serial.println(F(" deg"));
-      Serial.println(F("Step 2: tap until the vent is fully OPEN, then hold."));
+      Serial.println(F("Step 2: move the vent until it is fully OPEN, then double-tap."));
       settingOpen = true;
-      // OPEN is on the other side of the start point from CLOSED
-      stageDir = (closedDeg > 90) ? -1 : (closedDeg < 90 ? 1 : -closedDir);
-      dir = stageDir;
-      setTeachLED(settingOpen, false);
-      printTeachPosition(settingOpen, dir);
+      // Head away from CLOSED, judged from the 90 deg start point. (The last
+      // move is no guide: people often back off the stop before saving.)
+      if (closedDeg > 90) dir = -1;
+      else if (closedDeg < 90) dir = 1;
+      else dir = -dir;
+      heldThisStep = false;
+      setTeachLED(settingOpen);
+      printTeachPosition(settingOpen);
       continue;
     }
 
     int openDeg = g_servoDeg;
     if (abs(openDeg - closedDeg) < MIN_LIMIT_SPAN_DEG) {
-      Serial.println(F("OPEN must be at least 10 deg from CLOSED - keep tapping, then hold again"));
+      Serial.println(F("OPEN must be at least 10 deg from CLOSED - keep moving, then double-tap"));
       setLEDPattern(LED_FAST_FLASH);
       uint32_t errStart = millis();
       while (millis() - errStart < 1500) updateLEDPattern();
-      setTeachLED(settingOpen, dir != stageDir);
+      setTeachLED(settingOpen);
       continue;
     }
 
+    teachConfirmLED(1000);
     g_savedClosedDeg = closedDeg;
     g_savedOpenDeg = openDeg;
     saveServoLimitsToEEPROM(true);
@@ -1309,6 +1430,10 @@ bool runTeachMode() {
     moveServo(SERVO_CLOSED_DEG);
     return true;
   }
+
+  servo.detach();
+  Serial.println(F("\nTeach cancelled - limits unchanged\n"));
+  return false;
 }
 
 // Serial 'A': run teach mode, then resume automatic control from a closed vent
@@ -1321,6 +1446,7 @@ void startTeachFromSerial() {
     Serial.println(F("Wake from standby before teaching the servo."));
     return;
   }
+  clearManualOverride();
   runTeachMode();
   applyServoLimits();
   if (g_servoLimitsSaved) moveServo(SERVO_CLOSED_DEG);
@@ -1332,6 +1458,7 @@ void startTeachFromSerial() {
 
 // Start learning mode
 void startLearningMode() {
+  clearManualOverride();
   Serial.println(F("\n========================================"));
   Serial.println(F("ENTERING LEARNING MODE"));
   Serial.println(F("========================================"));
@@ -1499,8 +1626,8 @@ void handleLearningButtonPress() {
 // Print the serial command menu (at startup and on '?')
 void printCommandMenu() {
   Serial.println(F("Serial Commands:"));
-  Serial.println(F("  O or o - Open vent"));
-  Serial.println(F("  C or c - Close vent"));
+  Serial.println(F("  O or o - Open vent (manual, until the dryer changes state)"));
+  Serial.println(F("  C or c - Close vent (manual, until the dryer changes state)"));
   Serial.println(F("  S or s - Toggle standby mode"));
   Serial.println(F("  L or l - Enter learning mode"));
   Serial.println(F("  N or n - Next (advance learning mode phase)"));
@@ -1510,7 +1637,7 @@ void printCommandMenu() {
   Serial.println(F("  J or j - Servo setup: jog from the console"));
   Serial.println(F("  ?      - Show this menu"));
   Serial.println(F("Button:"));
-  Serial.println(F("  Short press       - Full recalibration"));
+  Serial.println(F("  Short press       - Open/close vent (manual)"));
   Serial.println(F("  Long press 2s     - Toggle standby/wake"));
   Serial.println(F("  Very long press 5s - Enter learning mode"));
   Serial.println(F("  Hold at power-up  - Re-teach the servo ends"));
@@ -1616,7 +1743,7 @@ void setup() {
   g_acsTestResult = runAcsSelfTest(true);
   if (g_acsTestResult >= ACS_FAIL_BIAS) {
     Serial.println(F("*** ACS758 SELF-TEST FAILED - current readings are NOT trustworthy ***"));
-    Serial.println(F("*** Fix the wiring, then press the button or send 'T' to retest.   ***\n"));
+    Serial.println(F("*** Fix the wiring, then send 'T' to retest or restart.          ***\n"));
     setLEDPattern(LED_FAST_FLASH);
     delayWithFlashing(3000);
   }
@@ -1731,8 +1858,7 @@ void loop() {
       // (so a very long press can still follow), and without it, letting go
       // after a 2s standby press ran a recalibration that woke the system again.
       Serial.println(F("\n*** SHORT PRESS DETECTED ***"));
-      Serial.println(F("Running recalibration..."));
-      runFullCalibration();
+      setManualVent(!g_ventOpen);
     }
   }
 
@@ -1785,9 +1911,9 @@ void loop() {
       } else if (ch == 'A' || ch == 'a') {
         startTeachFromSerial();
       } else if (ch == 'O' || ch == 'o') {
-        openVent();
+        setManualVent(true);
       } else if (ch == 'C' || ch == 'c') {
-        closeVent();
+        setManualVent(false);
       } else if (ch == 'S' || ch == 's') {
         // Toggle standby mode
         if (g_systemOn) {
@@ -1898,7 +2024,17 @@ void loop() {
     Serial.print(F(" Irms="));
     Serial.println(Irms, 4);
 
-    if (!g_servoLimitsSaved) {
+    // Manual control holds until the heater or fan state changes
+    if (g_manualOverride &&
+        (g_heaterOn != g_manualHeaterAt || g_fanOn != g_manualFanAt)) {
+      clearManualOverride();
+      setLEDPattern(LED_SOLID);
+      Serial.println(F(">>> Dryer state changed - automatic vent control resumed"));
+    }
+
+    if (g_manualOverride) {
+      // Manual control - leave the vent where the user put it
+    } else if (!g_servoLimitsSaved) {
       // Servo travel limits not set up yet - never drive the vent automatically
     } else if (g_heaterOn && !g_ventOpen) {
       // Heater is ON and vent is closed - open it, cancel any pending close
@@ -1921,7 +2057,7 @@ void loop() {
     g_heaterWasOn = g_heaterOn;
 
     // Check if pending close delay has expired (fan still running case)
-    if (g_ventClosePending && !g_heaterOn && g_fanOn) {
+    if (!g_manualOverride && g_ventClosePending && !g_heaterOn && g_fanOn) {
       uint32_t elapsed = now - g_ventCloseDelayStart;
       if (elapsed >= VENT_CLOSE_DELAY_MS) {
         Serial.println(F("DELAY EXPIRED - Closing vent"));
@@ -1955,6 +2091,7 @@ void loop() {
       Serial.print(g_heaterOn ? F("ON ") : F("OFF"));
       Serial.print(F(" | Vent: "));
       Serial.print(g_ventOpen ? F("OPEN") : F("CLOSED"));
+      if (g_manualOverride) Serial.print(F(" (MANUAL)"));
       if (!g_servoLimitsSaved) {
         Serial.print(F(" | SERVO NOT SET UP (send A, or hold button at power-up)"));
       }

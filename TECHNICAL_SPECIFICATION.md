@@ -11,7 +11,7 @@ The SUNLU AMS Heater Auto-Vent Controller is an intelligent automation system de
 - **Self-Learning Calibration**: Adapts to different dryer models through automated threshold learning
 - **Non-Volatile Memory**: Stores learned parameters in EEPROM for persistence across power cycles
 - **Visual Feedback**: Multi-pattern LED status indication
-- **User Interface**: Three-mode button control (short/long/very-long press)
+- **User Interface**: Three-mode button control (short press = manual vent open/close, long = standby, very long = learning)
 - **Cooldown Management**: 3-minute delay for fan-only operation after heater shutoff
 
 ## 2. Hardware Specifications
@@ -43,8 +43,9 @@ The SUNLU AMS Heater Auto-Vent Controller is an intelligent automation system de
 - **Model**: ACS758 LCB-050B
 - **Type**: Hall-effect AC/DC current sensor
 - **Measurement Range**: ±50A
-- **Sensitivity**: 40mV/A @ 5V supply
+- **Sensitivity**: 40mV/A @ 5V supply (`SENS_V_PER_A_5V`); about 26.4mV/A @ 3.3V supply (see below)
 - **Output Type**: Analog voltage (ratiometric)
+- **Supply**: 3.3V on the PCB with the integrated ACS758, or 5V on a separate ACS758 module. The firmware detects which (Section 2.2.2)
 - **Bandwidth**: DC to 100kHz
 
 #### 2.2.1 J4 "ACS_Conn" Sensor Connector — REVERSAL HAZARD
@@ -69,6 +70,25 @@ suspect. **Detection is a backstop, not a fix** — the durable solution is to
 replace J4 with a keyed/shrouded connector (e.g. JST-XH B3B-XH-A) so reversal is
 physically impossible.
 
+#### 2.2.2 Self-Test and Supply Detection
+
+`runAcsSelfTest` runs at boot and on the `T` serial command. It averages `ACS_TEST_SAMPLES` readings of A0 with no load current and:
+
+1. **Picks the sensor supply.** If the idle mean is between `ACS_V_DEAD_LOW` (0.20V) and `ACS_V_RAIL_HIGH` (3.20V), it selects whichever supply's idle point (Vcc/2) is nearer: `ACS_VCC_INTEGRATED` = 3.3V (PCB with integrated ACS758, idle ≈1.65V) or `ACS_VCC_MODULE` = 5.0V (separate ACS758 module, idle ≈2.5V). Outside that window the previous selection (default 5V) is kept.
+2. **Scales the sensitivity ratiometrically:** `sens = 40mV/A × Vcc / 5.0V`, giving about 26.4mV/A at 3.3V. *The 3.3V figure assumes the ACS758's output is fully ratiometric down to a 3.3V supply; check this against the ACS758 datasheet for the exact part fitted.*
+3. **Judges the reading** against Vq = Vcc/2, worst fault first:
+
+| Result | Condition |
+|--------|-----------|
+| `ACS_FAIL_LOW` | mean < 0.20V (no signal) |
+| `ACS_FAIL_HIGH` | mean > 3.20V (pinned at the ADS 3.3V rail) |
+| `ACS_FAIL_BIAS` | \|mean − Vq\| > `ACS_V_IMPOSSIBLE` (1.0V) |
+| `ACS_WARN_OFF_NOMINAL` | \|mean − Vq\| > `ACS_VQ_TOL` (0.35V) |
+| `ACS_WARN_NOISY` | peak-to-peak > `ACS_NOISE_MAX_V` (50mV) |
+| `ACS_PASS` | otherwise |
+
+So the expected idle bias is 1.65V ±0.35V on the integrated-sensor PCB and 2.5V ±0.35V with a separate module. The verbose output includes a line such as `Sensor supply: 3.3V (integrated ACS758), implied …V, 26.4 mV/A`, where "implied" is twice the measured idle mean. A FAIL at boot prints a warning telling the user to fix the wiring and send `T` to retest or restart, and fast-flashes the LED for 3 s; the result is advisory and does not halt the system.
+
 ### 2.3 ADC Module
 
 - **Model**: Adafruit ADS1115
@@ -83,8 +103,9 @@ physically impossible.
 
 ### 2.4 Servo Motor
 
-- **Type**: Standard micro 9g hobby servo, 3-wire (signal, +5V, GND). No position feedback is used; a 4-lead feedback servo also works, with its feedback lead unconnected. J2 pin 1 (leftmost) is the feedback pin and is left empty with a 3-wire servo
+- **Type**: Standard **positional** micro 9g hobby servo, 180° or 270° type, 3-wire (signal, +5V, GND). **Not** a 360°/continuous-rotation servo: many 9g servos are sold in look-alike 180° and 360° versions, and a continuous-rotation servo treats the PWM signal as a speed, so the firmware cannot position it. With a 270° servo the firmware's 0–180 values are not real degrees (one firmware degree ≈ 1.5 real degrees); this doesn't matter because the ends are taught. No position feedback is used; a 4-lead feedback servo also works, with its feedback lead unconnected. J2 pin 1 (leftmost) is the feedback pin and is left empty with a 3-wire servo
 - **Control**: PWM signal (standard servo protocol). The PWM output is detached after each move, so the servo is not driven while idle
+- **Speed**: open/close (automatic or manual) ramps 1° per `SERVO_RAMP_MS_PER_DEG` (10 ms), about 100 firmware-degrees/s, then holds 500 ms and detaches. The first move after power-up jumps straight to the target, because the start position is unknown
 - **Position Range**: 0° to 180° commanded; in operation the servo only moves between the saved CLOSED and OPEN travel limits (see Section 11.1)
 - **Operating Voltage**: 5V (separate power supply recommended)
 
@@ -129,8 +150,15 @@ It exposes two switch pins and two independent LED pins.
 #### 4.1.2 Standby Mode
 - System disabled
 - LED off
-- Vent remains in current position
-- Triggered by 2-5 second button press
+- Vent closed on entry (if travel limits are saved)
+- Short presses ignored (a message is printed)
+- Triggered by 2-5 second button press; another 2-5 s press wakes it with a full calibration (Section 11.1)
+
+#### 4.1.4 Manual Vent Mode
+- Entered by a short button press or serial `O`/`C` (`setManualVent`); the vent toggles (button) or opens/closes (serial)
+- Automatic vent control paused; LED blinks 1 s on / 1 s off (`LED_MANUAL`); status line shows `Vent: OPEN (MANUAL)` / `Vent: CLOSED (MANUAL)`
+- Refused (message only) with no saved servo limits, in standby, or during learning mode
+- Ends (`clearManualOverride`) when the heater or fan state differs from when manual mode was entered (checked each 5 s update), when the vent is put back where automatic control had it (press, press = back to automatic), or on standby, wake/calibration, learning mode, or teach mode
 
 #### 4.1.3 Learning Mode
 - Three-phase automatic calibration
@@ -184,20 +212,29 @@ Default thresholds (before learning):
 
 ### 4.4 Vent Control Logic
 
+Evaluated every 5 s update, in this order:
+
 ```
-IF (heater_detected OR fan_detected):
-    OPEN vent
+IF manual_override AND (heater_on OR fan_on changed since manual was entered):
+    end manual mode
 
-IF (heater_off AND fan_detected):
-    Keep vent OPEN
-    Start cooldown timer
-
-IF (heater_off AND fan_off AND cooldown_expired):
-    CLOSE vent after 3 minutes
-
-IF (heater_off AND fan_off AND NOT in_cooldown):
+IF manual_override:
+    leave the vent alone
+ELSE IF no servo limits saved:
+    never drive the vent
+ELSE IF heater_on AND vent closed:
+    OPEN vent, cancel any pending close
+ELSE IF heater_off AND fan_off AND vent open:
     CLOSE vent immediately
+ELSE IF heater just turned off AND fan_on AND vent open:
+    start 3-minute close timer
+
+IF NOT manual_override AND close pending AND heater_off AND fan_on
+   AND timer >= 3 minutes:
+    CLOSE vent
 ```
+
+The fan alone does not open the vent. A pending 3-minute close keeps its timer through manual mode; it is skipped while manual and acted on once manual mode ends.
 
 ### 4.5 Learning Mode Algorithm
 
@@ -253,9 +290,10 @@ struct ThresholdData {
 
 | Pattern | Timing | Meaning |
 |---------|--------|---------|
-| SOLID | Continuous on | Normal operation / Phase 1 prep / teach-mode hold registered (OK to release) |
+| SOLID | Continuous on | Normal operation / Phase 1 prep / teach mode: vent moving while held, or an end just saved (1 s) |
+| MANUAL | 1 s on / 1 s off | Manual vent control, automatic control paused |
 | OFF | Continuous off | Standby mode |
-| FAST FLASH | 100ms on/off | Measuring (learning mode), jog mode in progress, teach mode with direction reversed, or teach hold rejected (OPEN too close to CLOSED, 1.5 s) |
+| FAST FLASH | 100ms on/off | Measuring (learning mode), jog mode in progress, ACS758 self-test failed at boot (3 s), or teach save rejected (OPEN too close to CLOSED, 1.5 s) |
 | SLOW FLASH | 250ms on/off | Calibrating, or teach mode setting CLOSED |
 | BREATHING | 2s cycle fade | Phase 2 prep (turn dryer ON) |
 | DOUBLE BLINK | 2 blinks, pause, repeat | Servo not set up (no saved travel limits); vent will not move automatically. In teach mode: setting OPEN |
@@ -266,14 +304,14 @@ struct ThresholdData {
 
 | Press Duration | Action | Result |
 |---------------|--------|--------|
-| < 2 seconds | Short press | Full recalibration (Section 11.1) |
-| 2-5 seconds | Long press | Toggle standby mode |
+| < 2 seconds | Short press | Toggle the vent open/closed in manual mode (Section 4.1.4) |
+| 2-5 seconds | Long press | Toggle standby mode (wake runs a full calibration) |
 | > 5 seconds | Very long press | Enter learning mode |
 | Held at power-up for 2 s | Power-up hold | Start servo teach mode (Section 11.1) |
 
-A power-up hold is confirmed only if the button is down when it is checked (after the serial wait of up to 3 s, so up to about 5 s in total on wall power) and stays down for `BOOT_HOLD_MS` (2000 ms); the LED blinks at 250 ms while the hold is timed and stays on once it is confirmed. Teach mode then runs after the ADS1115 start-up, ACS758 self-test and threshold/limit load, and before the startup calibration; it first waits for the button to be released. If teach mode is cancelled, the previously saved limits (if any) stay in use. A button still held when setup finishes is not counted as a press.
+A power-up hold is confirmed only if the button is down when it is checked (after the serial wait of up to 3 s, so up to about 5 s in total on wall power) and stays down for `BOOT_HOLD_MS` (2000 ms); the LED blinks at 250 ms while the hold is timed and stays on once it is confirmed. Teach mode then runs after the ADS1115 start-up, ACS758 self-test and threshold/limit load, and before the startup calibration; it first waits for the button to be released. If teach mode is cancelled, the previously saved limits (if any) stay in use. A button still held when setup finishes is not counted as a press. A short press is only acted on if it was released before `LONG_PRESS_MS` (2000 ms), so letting go after a standby/wake hold does not also trigger a short-press action.
 
-In teach mode the button has its own gestures (tap, double-tap, hold); see Section 11.1.
+In teach mode the button has its own gestures (hold to move, tap, double-tap); see Section 11.1.
 
 ## 5. Timing Specifications
 
@@ -285,9 +323,11 @@ In teach mode the button has its own gestures (tap, double-tap, hold); see Secti
 | Learning Phase Duration | 10 seconds | Per phase |
 | Learning Prep Time | 5 seconds | Between phases |
 | Fan Cooldown Delay | 3 minutes | After heater turns off |
-| Servo Settle Time | 1 second | After position change |
+| Servo Ramp | 10ms per degree | `SERVO_RAMP_MS_PER_DEG`, open/close moves |
+| Servo Settle Time | 500ms | After position change, then detach |
 | Update Display Interval | 5 seconds | Serial output |
 | Button Debounce | 50ms | Implicit in timing |
+| Teach Button Debounce | 30ms | `BUTTON_DEBOUNCE_MS` |
 
 ## 6. Memory Usage
 
@@ -310,10 +350,12 @@ In teach mode the button has its own gestures (tap, double-tap, hold); see Secti
 
 | Command | Action |
 |---------|--------|
-| `O` or `o` | Open vent |
-| `C` or `c` | Close vent |
+| `O` or `o` | Open vent (manual mode, same as a button press; Section 4.1.4) |
+| `C` or `c` | Close vent (manual mode, same as a button press; Section 4.1.4) |
 | `S` or `s` | Toggle standby mode |
 | `L` or `l` | Enter learning mode |
+| `N` or `n` | Advance to the next learning-mode phase |
+| `T` or `t` | Run the ACS758 self-test (Section 2.2.2) |
 | `0-180` | Move servo to specific angle (not limited by the travel limits) |
 | `A` or `a` | Servo setup: button teach mode (refused during learning mode or standby) |
 | `J` or `j` | Servo setup: jog mode |
@@ -354,35 +396,37 @@ In teach mode: `Q` cancels without changing the saved limits; all other input is
 
 The servo has no position feedback. It moves only between a saved CLOSED and OPEN angle set by the user (button teach mode or jog mode), stored in flash (`ServoLimitsData`, with `HARDWARE_VERSION` in its magic number so v1 limits are ignored by v2 firmware and vice versa). The PWM output is detached after every move.
 
-**Calibration** (startup, short button press, wake from standby):
+**Calibration** (startup and wake from standby only):
 1. If no limits are saved, run teach mode (below)
 2. Move to the CLOSED limit
 3. Measure the current-sensor offset (Section 4.2.1)
 
-There is no feedback measurement, so calibration no longer sweeps CLOSED → OPEN → CLOSED. If no limits are saved (teach mode cancelled), the vent is not moved automatically, `O`/`C` refuse to move it, the LED double-blinks, and the status line shows `SERVO NOT SET UP (send A, or hold button at power-up)`.
+There is no feedback measurement, so calibration no longer sweeps CLOSED → OPEN → CLOSED. Calibration also ends manual vent mode. If no limits are saved (teach mode cancelled), the vent is not moved automatically, `O`/`C` and the button refuse to move it, the LED double-blinks, and the status line shows `SERVO NOT SET UP (send A, or hold button at power-up)`.
 
-**Teach mode** (`runTeachMode`; any calibration with no saved limits, the `A` command, or holding the button at power-up for `BOOT_HOLD_MS` = 2000 ms):
+**Teach mode** (`runTeachMode`; a calibration with no saved limits, the `A` command, or holding the button at power-up for `BOOT_HOLD_MS` = 2000 ms):
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `TEACH_STEP_DEG` | 2° | Servo step per tap |
-| `TEACH_STEP_HOLD_MS` | 250 ms | Drive time per step before the servo is detached |
-| `DOUBLE_TAP_MS` | 400 ms | A second press within this time after release is a double-tap |
-| `TEACH_SAVE_HOLD_MS` | 2000 ms | Press held this long saves the current end |
+| `TEACH_HOLD_START_MS` | 400 ms | Still pressed after this = hold (move while held) |
+| `TEACH_MOVE_MS` | 40 ms | One firmware degree per this interval while held (~25°/s) |
+| `TEACH_STEP_DEG` | 1° | Nudge per tap |
+| `TEACH_STEP_HOLD_MS` | 250 ms | Drive time per nudge before the servo is detached |
+| `DOUBLE_TAP_MS` | 500 ms | A second press within this time after a tap's release is a double-tap |
 | `MIN_LIMIT_SPAN_DEG` | 10° | Minimum distance between CLOSED and OPEN |
 | `BUTTON_DEBOUNCE_MS` | 30 ms | Button debounce in teach mode |
+| `BOOT_HOLD_MS` | 2000 ms | Power-up hold needed to start teach mode |
 
 1. Wait for the button to be released (it may still be down from a power-up hold), then move to 90° (mid-travel).
-2. **Step 1 — CLOSED.** The initial direction is toward the hardware-version default CLOSED angle. Each button event is classified as:
-   - **Hold**: still pressed after `TEACH_SAVE_HOLD_MS`. The LED goes solid at that moment (OK to release) and the event completes on release.
-   - **Double-tap**: released, then pressed again within `DOUBLE_TAP_MS`; completes on the second release. Reverses the direction, then steps.
-   - **Tap**: released with no second press within `DOUBLE_TAP_MS`. Steps `TEACH_STEP_DEG` in the current direction.
-   
-   Each step drives the servo for `TEACH_STEP_HOLD_MS` and then detaches it, so stepping past the vent's mechanical stop does not leave the servo stalled against it. A step that would leave 0–180° is refused. A hold saves the current angle as CLOSED.
-3. **Step 2 — OPEN.** The direction resets to point away from CLOSED across 90° (if CLOSED is exactly 90°, opposite to the initial CLOSED direction). Taps and double-taps work as in step 1. On a hold, if |OPEN − CLOSED| < `MIN_LIMIT_SPAN_DEG` the hold is rejected (LED fast flash for 1.5 s) and stepping continues; otherwise both limits are saved to flash and the vent moves to CLOSED.
+2. **Step 1 — CLOSED.** Each button event is classified as:
+   - **Hold**: still pressed after `TEACH_HOLD_START_MS`. The servo stays attached and moves 1° every `TEACH_MOVE_MS` until release (stopping at 0° or 180°), then is detached 150 ms after release. LED solid while moving. The first hold of a step uses the step's starting direction; **each later hold reverses** the previous hold's direction (garage-door style).
+   - **Tap**: released before `TEACH_HOLD_START_MS` with no second press within `DOUBLE_TAP_MS`. Nudges `TEACH_STEP_DEG` in the current direction (the last movement's direction); drives for `TEACH_STEP_HOLD_MS`, then detaches. A tap never reverses. A nudge that would leave 0–180° is skipped.
+   - **Double-tap**: a tap followed by a second press within `DOUBLE_TAP_MS`; completes on the second release. Saves the current angle as this step's end; LED solid for 1 s.
+
+   The starting direction for step 1 is toward the hardware-version default CLOSED angle (`DEFAULT_CLOSED_DEG` vs `DEFAULT_OPEN_DEG`); this is only a first guess, since servos differ.
+3. **Step 2 — OPEN.** The starting direction points away from the saved CLOSED angle relative to the 90° start (CLOSED > 90° → decreasing, CLOSED < 90° → increasing; exactly 90° → opposite to the current direction). Holds, taps and double-taps work as in step 1. On a double-tap, if |OPEN − CLOSED| < `MIN_LIMIT_SPAN_DEG` the save is rejected (LED fast flash for 1.5 s) and teaching continues; otherwise both limits are saved to flash and the vent moves to CLOSED.
 4. `Q` on the serial console cancels at any point; saved limits are unchanged. There is no timeout.
 
-LED in teach mode: slow flash while setting CLOSED, double blink while setting OPEN, fast flash while the direction is reversed from the current end's starting direction, solid when a hold has registered.
+LED in teach mode: slow flash while setting CLOSED, double blink (then a pause) while setting OPEN, solid while moving or for 1 s after an end is saved, fast flash for 1.5 s when OPEN is too close to CLOSED.
 
 **Jog mode** (`J`) lets the user set or adjust the limits from the console; see Section 7.3. It starts at 90°, each move detaches the servo afterwards, and `W` requires both limits marked and at least `MIN_LIMIT_SPAN_DEG` apart.
 
