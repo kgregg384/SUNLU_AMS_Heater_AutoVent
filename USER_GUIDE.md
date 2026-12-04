@@ -36,7 +36,7 @@ The system works by monitoring the electrical current drawn by your dryer and le
 - Seeed XIAO SAMD21 **OR** Seeed XIAO RP2040 microcontroller (code supports both!)
 - ADS1115 ADC module
 - ACS758 LCB-050B current sensor
-- 5V micro 9g servo: a standard **positional** 3-wire hobby servo (180° or 270° type) that fits the mount. **Not** a 360°/continuous-rotation servo — many 9g servos are sold in look-alike 180° and 360° versions, and a continuous one only spins and can't hold a vent position
+- Feedback-enabled servo motor
 - Illuminated momentary pushbutton (button + status LED in one part — Adafruit 3105); series resistors are on the PCB
 - USB-C cable for power
 - 5V USB power source (1A minimum)
@@ -48,7 +48,7 @@ The system works by monitoring the electrical current drawn by your dryer and le
 - PCB assembly (if not pre-assembled): 1-2 hours
 - 3D printing parts: 4 hours print time
 - Final assembly and installation: 30-60 minutes
-- Initial calibration: 5 minutes (includes setting the vent's closed and open ends with the button on first startup)
+- Initial calibration: 5 minutes (includes the automatic servo setup on first startup)
 
 ---
 
@@ -71,10 +71,10 @@ The system works by monitoring the electrical current drawn by your dryer and le
 **Important**: If you need assembly instructions for the PCB or 3D printed parts, refer to the build guide included with your PCB kit or visit [3dcreator.shop](https://3dcreator.shop) for detailed assembly tutorials.
 
 2. **Power On**
-   - On the very first startup, the vent moves to mid-travel and the controller waits for you to set the vent's closed and open ends with the button (teach mode — see [Servo Setup](#servo-setup)). It waits as long as needed
-   - The LED then flashes slowly while the system calibrates
+   - The LED will flash slowly while the system calibrates
+   - On the very first startup, the vent also moves slowly to each end so the controller can find its stops and save the servo travel limits. This adds roughly 20-30 seconds
    - After that, the LED will turn solid and the system is ready (later startups take about 10 seconds)
-   - If the LED double-blinks instead, the servo travel limits aren't set and the vent won't move; see [Servo Setup](#servo-setup)
+   - If the LED double-blinks instead, the servo setup failed; see [Servo Setup](#servo-setup)
 
 3. **Run Learning Mode** (May be required if vent does not immediately open and close as expected)
    - Make sure your dryer is OFF
@@ -105,7 +105,6 @@ The status LED tells you what the controller is doing:
 |-------------|---------|------------------|
 | **SOLID ON** | Active | System is operating normally, monitoring your dryer |
 | **OFF** | Standby | System is disabled (press button 2-5s to wake) |
-| **1 s ON / 1 s OFF** | Manual vent control | You opened or closed the vent with the button; automatic control is paused (see [Manual Vent Control](#manual-vent-control)) |
 
 ### Learning Mode
 
@@ -119,18 +118,9 @@ The status LED tells you what the controller is doing:
 
 | LED Pattern | Meaning |
 |-------------|---------|
-| **SLOW FLASH** | Calibrating |
-| **FAST FLASH** | Jog Mode in progress |
+| **SLOW FLASH** | Calibrating servo position |
+| **FAST FLASH** | Servo setup (Auto Find / Jog Mode) in progress |
 | **DOUBLE BLINK** | Servo not set up — the vent won't move until the limits are set (see [Servo Setup](#servo-setup)) |
-
-### Servo Teach Mode
-
-| LED Pattern | Meaning |
-|-------------|---------|
-| **SLOW FLASH** | Step 1: setting the CLOSED end |
-| **DOUBLE BLINK** (then a pause) | Step 2: setting the OPEN end |
-| **SOLID ON** | Vent moving (button held), or an end was just saved (1 s) |
-| **FAST FLASH** | OPEN was too close to CLOSED and the save was rejected (about 1.5 s) |
 
 ---
 
@@ -140,20 +130,18 @@ The single button provides three different functions based on how long you press
 
 ### Short Press (< 2 seconds)
 
-**Function**: Open or close the vent by hand (manual vent control)
+**Function**: Recalibrate Servo
 
 **When to Use**:
-- To open the vent yourself (for example to let moisture out) or close it, regardless of what the dryer is doing
+- If the vent isn't opening or closing fully
+- After physically adjusting the servo arm
+- If the vent seems stuck or misaligned
 
 **What Happens**:
-- The vent opens if it was closed, or closes if it was open
-- The LED blinks 1 second on / 1 second off while the vent is under manual control
-- Automatic vent control is paused until manual mode ends (see [Manual Vent Control](#manual-vent-control))
-
-**Notes**:
-- In standby a short press does nothing; hold 2 seconds to wake first
-- If the servo's travel limits aren't set yet, a short press doesn't move the vent (see [Servo Setup](#servo-setup))
-- A short press no longer recalibrates. The current sensor's zero point is re-measured and the vent moved to closed only at power-up and when waking from standby
+- LED flashes slowly
+- Servo moves to its saved closed and open limits to check the position feedback (if no limits are saved yet, it finds the vent's stops first)
+- Takes about 3 seconds (longer if it has to find the stops)
+- Returns to normal operation
 
 ### Long Press (2-5 seconds)
 
@@ -161,12 +149,13 @@ The single button provides three different functions based on how long you press
 
 **When to Use**:
 - When you want to temporarily disable the controller
+- To manually control the vent position
 - During maintenance or cleaning
-- To recalibrate: go into standby, then hold again to wake (make sure the dryer is off)
 
 **What Happens**:
-- Entering standby: the vent closes and the LED turns OFF
-- Waking: the controller recalibrates (vent moves to its closed position, the current sensor's zero point is re-measured — LED flashes slowly for about 10 seconds), then the LED turns back ON
+- LED turns OFF (entering standby)
+- LED turns back ON (exiting standby)
+- Vent remains in current position while in standby
 
 **Note**: The LED will turn off after 2 seconds. This is normal - keep holding until 5 seconds to avoid accidentally entering learning mode.
 
@@ -189,17 +178,18 @@ The single button provides three different functions based on how long you press
 
 ### Hold While Plugging In
 
-**Function**: Re-teach the Vent's Closed and Open Ends (Teach Mode)
+**Function**: Re-find the Vent's Stops (Auto Find)
 
 **When to Use**:
 - After remounting the servo or the vent gear
-- After replacing the servo
 - If the vent strains at either end, or doesn't fully open or close
+- When you don't have a computer handy to use the Serial Monitor app
 
 **What Happens**:
-- Hold the button down, plug the controller in, and keep holding while the LED blinks until it stays on (the hold is confirmed after 2 seconds; it can take up to about 5 seconds from plugging in), then let go
-- After the normal start-up checks, teach mode starts: set the CLOSED end, then the OPEN end, with the button (see [Servo Setup](#servo-setup))
-- The new limits are saved, the vent closes, then the normal calibration runs
+- Hold the button down, plug the controller in, and keep holding while the LED blinks until it stays on (up to about 5 seconds), then let go
+- After the normal start-up checks, the vent moves slowly to each end to find its stops
+- The new limits are saved, then the normal calibration runs
+- If the stops can't be found, the limits you had before are kept
 
 **Tip**: Letting go while the LED is still blinking just starts up normally.
 
@@ -344,58 +334,26 @@ Once learning is complete, the controller works automatically. Here's what to ex
 
 While the system is designed for fully automatic operation, you can:
 
-- **Open or close the vent by hand**: Short press (see [Manual Vent Control](#manual-vent-control) below)
 - **Disable temporarily**: Press button for 2-5 seconds (standby mode)
-- **Recalibrate**: Hold 2 seconds to go into standby, then hold 2 seconds again to wake (or unplug and plug back in)
+- **Recalibrate**: Short press if vent isn't moving correctly
 - **Relearn**: Very long press (5+ seconds) if behavior changes
-- **Set servo travel limits**: Hold the button while plugging in to start teach mode, or use **Btn Teach** or **Jog Mode** from the Serial Monitor app (below)
-
-### Manual Vent Control
-
-A short press opens the vent if it is closed, or closes it if it is open. (The **Open Vent** / **Close Vent** buttons in the Serial Monitor app, and `O` / `C` on the serial console, do the same.) The controller is then in **manual** mode:
-
-- Automatic vent control is paused and the vent stays where you put it
-- The LED blinks 1 second on / 1 second off
-- The serial status line shows `Vent: OPEN (MANUAL)` or `Vent: CLOSED (MANUAL)`
-
-Manual mode ends, and automatic control takes over again, when:
-
-- The dryer's heater or fan turns on or off
-- You press again so the vent goes back to where automatic control had it (press, press = back to automatic)
-- The controller goes into or wakes from standby, enters learning mode, or the servo ends are re-taught
-
-If the 3-minute cooldown close was counting down when you pressed, it keeps its timer; the close is skipped while you're in manual mode and happens once manual mode ends (if the fan is still running alone).
-
-The vent opens and closes at about 100° per second, whether automatic or manual. The very first move after power-up goes at full speed, because the controller doesn't know where the servo is yet.
+- **Set servo travel limits**: Hold the button while plugging in to re-run Auto Find, or use Auto Find or Jog Mode from the Serial Monitor app (below)
 
 ### Servo Setup
 
-The servo has no position feedback, so you tell the controller where the vent's closed and open ends are. At power-up (or when waking from standby) with no limits saved, the controller starts teach mode by itself and waits for you. Use this section to set the limits the first time, or to redo them. If no limits are saved, the LED double-blinks and the vent won't move automatically. Saved limits survive power loss.
+On first startup the controller finds the vent's stops automatically and saves the servo's travel limits. You only need this section to redo or adjust them. If the automatic setup fails, the LED double-blinks and the vent won't move until you set the limits here. Setting limits stops the servo just short of each of the vent's hard stops, so it never stalls at the ends.
 
-The servo must be a standard **positional** servo (180° or 270° type), not a 360°/continuous-rotation one. A 270° servo works fine; the angles the controller shows then aren't real degrees (one of its degrees is about 1.5 real degrees), which doesn't matter because you teach the ends.
+**Without a computer:** unplug the controller, then hold the button down while you plug it back in. Keep holding while the LED blinks until it stays on (up to about 5 seconds), then let go. After the normal start-up checks, the vent moves slowly to each end to find its stops and saves the new limits. If it can't find them, it keeps the limits you had before. Let go while the LED is still blinking to start up normally.
 
-**With the button (teach mode):**
+**With the Serial Monitor app:**
 
-Teach mode starts by itself when no limits are saved. To redo the limits, unplug the controller, then hold the button down while you plug it back in. Keep holding while the LED blinks until it stays on (confirmed after 2 seconds; it can take up to about 5 seconds from plugging in), then let go. (You can also click **Btn Teach** in the Serial Monitor app, or send `A`.) The vent moves to mid-travel, then:
+1. Connect the Serial Monitor app and click **Auto Find**. The vent moves to the middle, then slowly to each end until it stops, and the app shows the CLOSED and OPEN limits it found (each set back from its stop by about 13% of the travel).
+2. To check a limit, type its angle in the Send box and press Enter. The vent should be nearly fully closed (or open) without straining.
+3. Click **Save**. The controller checks the new limits and returns to automatic control.
 
-1. **Set CLOSED** (LED flashes slowly): **hold** the button to move the vent. It moves while you hold (about 25° per second) and stops when you let go. When the vent is fully closed, **double-tap** (press twice quickly, within 0.5 seconds) to save. The LED stays solid for 1 second to confirm.
-2. **Set OPEN** (LED double-blinks, then pauses): hold to move the vent until it is fully open, then double-tap to save.
+If Auto Find gets a limit wrong, click **Jog Mode** instead and set them by hand: use **+1° / -1°** (or **+5° / -5°**) to move toward the closed end until the vent stops moving, step back about 10-15°, click **Set Closed**, do the same at the open end with **Set Open**, then click **Save**.
 
-- **Vent moving the wrong way, or went too far?** Let go and hold again. Each new hold reverses direction, like a garage door. (The first hold in step 1 goes the usual way for your hardware version, which may be wrong for your servo — just hold again. The first hold in step 2 heads away from where you saved CLOSED.)
-- **Fine adjustment?** Tap (a quick press) to nudge the vent 1° in the same direction as the last movement. A tap never reverses — hold again for that.
-- **Vent doesn't move while you hold?** It's probably already at its stop in that direction. Let go and hold again to go the other way.
-- **LED flashed fast for a moment after a double-tap?** OPEN was less than 10° from CLOSED and wasn't saved. Keep moving, then double-tap again.
-
-When OPEN is saved, the limits are stored, the vent moves to closed and the controller carries on starting up. There is no time limit — take as long as you need. Sending `Q` from the serial console cancels without changing the saved limits.
-
-**With the Serial Monitor app (Jog Mode):**
-
-1. Click **Jog Mode**. The vent moves to the middle.
-2. Use **+1° / -1°** (or **+5° / -5°**) to move toward the closed end until the vent is fully closed. If it stops moving, you're at its stop — step back until it moves again. Click **Set Closed**.
-3. Do the same at the open end and click **Set Open**.
-4. Click **Save**. The controller saves the new limits and returns to automatic control.
-
-You can also type an angle in the Send box and press Enter to move straight to it. Click **Cancel** to leave without changing anything, or **Defaults** to delete saved limits (teach mode then starts at the next power-up or wake from standby).
+Click **Cancel** to leave without changing anything, or **Defaults** to delete saved limits (the next calibration runs Auto Find again). Saved limits survive power loss.
 
 ---
 
@@ -415,35 +373,27 @@ You can also type an angle in the Send box and press Enter to move straight to i
 
 3. **Servo not moving**
    - Check: Listen for servo motor sound
-   - Check: If the LED double-blinks, the servo travel limits aren't set — see [Servo Setup](#servo-setup)
-   - Check: If the LED blinks 1 s on / 1 s off, the vent is under manual control — press the button again, or wait for the dryer's heater or fan to change state
-   - Check: The servo must be a positional (180° or 270°) type; a 360°/continuous-rotation servo can't position the vent
-   - Solution: Recalibrate — hold the button 2 seconds to go into standby, then 2 seconds again to wake (or unplug and plug the controller back in)
+   - Solution: Try short press to recalibrate
    - If still stuck: Check servo power connection
 
 4. **Current sensor not reading**
    - Check: With the dryer unplugged, verify one AC conductor runs through the ACS758's IP+ and IP− screw terminals and both screws are tight
    - Check: Verify the sensor cable is plugged into the main board's 3-pin header the right way round (5V to 5V, GND to GND, signal to signal)
-   - Check: If the LED flashed fast for about 3 seconds at startup, the current-sensor self-test failed; the Serial Monitor shows why. Send `T` to re-run the test after fixing the wiring
    - Solution: Reconnect sensor, restart controller
 
 ### Problem: Vent doesn't close after dryer stops
 
 **Possible Causes & Solutions:**
 
-1. **Vent under manual control**
-   - Check: LED blinks 1 s on / 1 s off
-   - Solution: Press the button again so the vent goes back to where automatic control had it, or wait for the dryer's heater or fan to change state
-
-2. **Cooldown delay active**
+1. **Cooldown delay active**
    - If the fan is still running after the heater stopped, this is normal! Wait the full 3 minutes
    - Small parasitic loads can make the controller think the fan is still running
 
-3. **Dryer still drawing current**
+2. **Dryer still drawing current**
    - Check: Does the dryer have a display or light still on?
    - Solution: This is normal if dryer has standby power draw
 
-4. **Thresholds too sensitive**
+3. **Thresholds too sensitive**
    - Solution: Run learning mode again
 
 ### Problem: Vent opens and closes repeatedly
@@ -492,11 +442,6 @@ You can also type an angle in the Send box and press Enter to move straight to i
    - Button doesn't respond during measurements
    - Wait for current phase to complete
 
-4. **During servo setup**
-   - In teach mode the button only moves the vent and saves its ends (see [Servo Setup](#servo-setup))
-   - In standby a short press does nothing; hold 2 seconds to wake
-   - In Jog Mode the button is ignored; click **Save** or **Cancel** in the Serial Monitor app to leave
-
 ---
 
 ## 8. Maintenance
@@ -510,6 +455,7 @@ You can also type an angle in the Send box and press Enter to move straight to i
 
 2. **Clean Sensors**
    - Wipe dust off current sensor
+   - Check servo feedback sensor (if accessible)
 
 3. **Test Operation**
    - Run a short drying cycle
@@ -653,21 +599,19 @@ Check the GitHub repository for:
 
 | Duration | Function | LED Response |
 |----------|----------|--------------|
-| < 2 sec | Open/close vent (manual) | 1 s on / 1 s off while manual |
-| 2-5 sec | Standby toggle (waking recalibrates) | OFF → ON or ON → OFF |
+| < 2 sec | Recalibrate | Slow flash |
+| 2-5 sec | Standby toggle | OFF → ON or ON → OFF |
 | > 5 sec | Learning mode | OFF (2s) → ON (5s) → Learning sequence |
-| Hold while plugging in | Teach servo ends | Blinks → ON (let go) → teach mode |
 
 ### LED Pattern Quick Reference
 
 | Pattern | Common Meaning |
 |---------|----------------|
-| Solid | Normal operation, waiting for button press (learning), or teach mode: vent moving / end saved |
-| 1 s on / 1 s off | Manual vent control |
+| Solid | Normal operation OR waiting for button press (learning) |
 | Off | Standby mode |
-| Slow flash | Calibrating, or teach mode: setting CLOSED |
-| Fast flash | Measuring (learning), Jog Mode, current-sensor self-test failed (3 s at startup), or teach mode: OPEN too close to CLOSED |
-| Double blink | Servo not set up (see Servo Setup), or teach mode: setting OPEN |
+| Slow flash | Calibrating |
+| Fast flash | Measuring (learning) or servo setup in progress |
+| Double blink | Servo not set up (see Servo Setup) |
 | 3 long blinks | Learning complete! |
 
 ### Learning Mode Quick Steps
@@ -682,7 +626,7 @@ Check the GitHub repository for:
 **Document Version**: 1.0
 **Last Updated**: January 27, 2024
 **For Hardware Version**: 1.0
-**Firmware Version**: 3.0.0
+**Firmware Version**: 1.0
 
 ---
 

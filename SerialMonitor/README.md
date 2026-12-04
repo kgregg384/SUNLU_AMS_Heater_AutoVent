@@ -102,23 +102,24 @@ Use the quick command buttons to send common commands without typing:
 - **Open Vent** (O): Manually open the vent
 
 - **Close Vent** (C): Manually close the vent
-  - Both do the same as a short press of the controller's button: the vent goes into **manual** mode, automatic control is paused, the LED blinks 1 s on / 1 s off, and the status line shows `Vent: OPEN (MANUAL)` or `Vent: CLOSED (MANUAL)`
-  - Manual mode ends when the dryer's heater or fan turns on or off, when the vent is put back where automatic control had it (e.g. Open then Close), or on standby, wake, learning mode or re-teaching
-  - Refused in standby, during learning mode, or when the servo ends aren't set up yet (the controller prints why)
+
+- **Recalibrate** (R): Recalibrate servo positions
 
 - **Standby** (S): Toggle standby/wake mode
 
-#### Servo Setup Buttons
+- **Feedback** (F): Read current servo position feedback
 
-Used to set the vent's closed and open ends and save them as the servo travel limits (see the main README):
+#### Servo Jog Buttons
 
-- **Btn Teach** (A): Start button teach mode. Set both ends with the controller's button: **hold** to move the vent (it stops when you let go; each new hold reverses direction), **tap** to nudge 1° the same way, **double-tap** to save the end — CLOSED first, then OPEN. Send `Q` to cancel
+Used to find the vent's hard stops and save the servo travel limits (see the main README):
+
+- **Auto Find** (A): Find both stops automatically and mark limits about 13% of the travel short of each (then Save)
 - **Jog Mode** (J): Enter jog mode (pauses automatic vent control)
 - **-5° / -1° / +1° / +5°**: Step the servo
-- **Set Closed** (C) / **Set Open** (O): Mark the current angle as a limit. If the vent stopped moving, step back until it moves again first
+- **Set Closed** (C) / **Set Open** (O): Mark the current angle as a limit — back off about 10–15° from the stop first
 - **Save** (W): Save both limits and exit jog mode
 - **Cancel** (Q): Exit without saving
-- **Defaults** (D): Delete saved limits. The vent then won't move automatically until the ends are set again (teach mode starts at the next power-up or wake from standby)
+- **Defaults** (D): Delete saved limits and return to the full sweep
 
 While in jog mode, the Open Vent / Close Vent buttons send the same `O` / `C` characters, so they mark limits instead of moving the vent.
 
@@ -134,7 +135,6 @@ For advanced commands:
 - Type `90` to move servo to 90 degrees
 - Type `L` to start learning mode
 - Type `N` to advance learning phase
-- Type `T` to re-run the current-sensor self-test (it reports which sensor supply it detected: 3.3V for the PCB with the integrated ACS758, 5V for a separate ACS758 module)
 - Any single character or number supported by Arduino firmware
 
 ### Running Learning Mode Remotely

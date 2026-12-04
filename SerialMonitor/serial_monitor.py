@@ -123,7 +123,9 @@ class SerialMonitor:
             ("Next Phase", "N", "Advance to next learning phase"),
             ("Open Vent", "O", "Open vent manually"),
             ("Close Vent", "C", "Close vent manually"),
-            ("Standby", "S", "Toggle standby mode")
+            ("Recalibrate", "R", "Recalibrate servo"),
+            ("Standby", "S", "Toggle standby mode"),
+            ("Feedback", "F", "Read servo feedback")
         ]
 
         for label, cmd, tooltip in quick_commands:
@@ -131,14 +133,14 @@ class SerialMonitor:
                            command=lambda c=cmd: self.send_command(c))
             btn.pack(side=tk.LEFT, padx=2)
 
-        # Servo setup buttons (teach with the button, or jog from here, then save travel limits)
+        # Jog mode buttons (find hard stops and save servo travel limits)
         jog_frame = ttk.Frame(self.root, padding="5")
         jog_frame.pack(fill=tk.X, padx=10)
 
         ttk.Label(jog_frame, text="Servo Jog:").pack(side=tk.LEFT, padx=5)
 
         jog_commands = [
-            ("Btn Teach", "A"),
+            ("Auto Find", "A"),
             ("Jog Mode", "J"),
             ("-5°", "<"),
             ("-1°", "-"),
