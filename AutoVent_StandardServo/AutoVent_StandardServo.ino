@@ -39,7 +39,7 @@
  */
 
 // Firmware Version (Semantic Versioning)
-#define FIRMWARE_VERSION "3.0.0"
+#define FIRMWARE_VERSION "3.0.0-beta.1"
 #define FIRMWARE_DATE __DATE__
 #define FIRMWARE_TIME __TIME__
 

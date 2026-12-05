@@ -75,9 +75,12 @@ STL files for the vent mechanism and mounting hardware are available at MakerWor
 
 ### Upload Firmware
 
-**Option A: Pre-built UF2**
+**Option A: Pre-built UF2 (RP2040, beta)**
 
-Pre-built UF2 files for this firmware aren't published yet. The `.uf2` files in the repository root are the **feedback-servo** firmware and won't work with a standard servo. Compile from source (Option B) for now.
+1. Hold the **BOOT** button on the XIAO RP2040 while connecting USB-C. A drive named `RPI-RP2` appears.
+2. Drag `AutoVent_StandardServo_3.0.0-beta.1_RP2040.uf2` (in this folder) onto the drive. The board reboots and starts running.
+
+One file covers both the v1 and v2 printed designs: the vent's direction is set when you teach the closed and open ends. There is no pre-built SAMD21 file yet; compile from source (Option B). The `.uf2` files in the repository root are the **feedback-servo** firmware and won't work with a standard servo.
 
 **Option B: Compile from source (SAMD21 or RP2040)**
 
@@ -198,6 +201,7 @@ A tap never reverses — only a new hold does. If the vent doesn't move while yo
 ```
 AutoVent_StandardServo/                    # This firmware (standard servo, 3.0)
   AutoVent_StandardServo.ino               #   Firmware (SAMD21 + RP2040)
+  AutoVent_StandardServo_3.0.0-beta.1_RP2040.uf2  # Pre-built UF2, RP2040 (beta)
   README.md, USER_GUIDE.md, BUILD_GUIDE.md, TECHNICAL_SPECIFICATION.md
   cards/                                   #   Printable 4x6 box cards (HTML + PDF)
 SUNLU_AMS_Heater_AutoVent.ino              # Feedback-servo firmware (2.x) and its docs, in the repo root
