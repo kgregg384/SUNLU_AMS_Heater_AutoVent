@@ -2,6 +2,8 @@
 
 A step-by-step, photo-illustrated guide to assembling an AutoVent and installing it on a SUNLU AMS Heater. Photos are taken from the AutoVent 2.0 build video; each step lists the video timestamp so you can watch that part.
 
+> **Which guide?** This guide is for units built with a **standard 3-wire servo** (signal, +5V, GND), which run the 3.0 firmware in this folder. If your servo has a **4th (feedback) lead**, use the [feedback-servo Build Guide](../BUILD_GUIDE.md) instead. The video was made with the feedback servo, so where a photo or the video shows a fourth servo lead or a data cable with a ferrite core, skip it: a 3-wire build has neither. The servo connection is in [section 8](#8-low-voltage-wiring-and-closing-up), and setting the vent's ends with the button is in [section 10](#10-first-power-up-and-learning-mode).
+
 ![Finished AutoVent internals](../docs/images/build-guide/01-finished-internals.jpg)
 
 ## Table of Contents
@@ -64,7 +66,7 @@ Lay everything out before you start so you're not hunting for parts mid-solder.
 | 1 | 4-pin straight header | On the ACS758 module |
 | 1 | 3-pin straight header | ACS758 connection on the main PCB |
 | 2 | 2-pin Dupont headers | Main PCB: pushbutton and LED |
-| 1 | 4-pin straight header | Servo |
+| 1 | 4-pin straight header | Servo (a 3-wire servo uses three of the four pins) |
 | 1 | 2.54mm 2-Position Screw Terminal | PCB 5V power input |
 | 1 | 5mm 2-Position Screw Terminal | ACS758 AC connection |
 | — | 22 AWG hookup wire | Leads for the 5V socket |
@@ -143,7 +145,7 @@ All headers are straight. Go by the silkscreen on your board.
 
 Every connector on the Rev 2.0 PCB and what plugs into it. Square pads are pin 1. Keep this handy for the wiring in sections 5 and 8.
 
-![PCB Rev 2.0 connection map](../docs/images/build-guide/diagram-pcb-connections.svg)
+![PCB Rev 2.0 connection map](../docs/images/build-guide/diagram-pcb-connections-3wire.svg)
 
 ---
 
@@ -281,7 +283,7 @@ Use **at least 18 AWG** wire anywhere AC current flows, including the path throu
 
 3. **Install the 5V DC socket** (skip this if you're powering over USB-C). Push it through its hole, put the nut on and tighten. Connect its leads to the main board's 2.54mm 2-position screw terminal (5V IN): **red (+) to pin 1, +5V (square pad)**, and **black (−) to pin 2, GND**. With the board mounted in the enclosure as in the video, that puts ground on top and 5V on the bottom. See the [connection map](#connection-map).
 
-4. **Connect the servo** to the 4-pin header (J2): pin 1 (the leftmost pin) is the old feedback pin and stays **empty**. Plug the servo's 3-pin lead into the other three pins, matching signal, +5V and GND to the silkscreen. (If you're using a 4-lead feedback servo, its feedback lead isn't used.) Connect the **button** and **LED** leads to their headers.
+4. **Connect the servo** to the 4-pin header (J2). The servo's 3-pin plug goes on **pins 1 to 3**: signal on pin 1 (the square pad, marked **P** on the Rev 2.0 board), +5V on pin 2 (**+**) and GND on pin 3 (**−**). **Pin 4, marked FB, is the old feedback pin and stays empty.** Check the plug against the board's markings before powering up, since it also fits one pin over. (If you're using a 4-lead feedback servo, its feedback lead isn't used.) Connect the **button** and **LED** leads to their headers.
 
    ![Low-voltage wiring](../docs/images/build-guide/20-low-voltage-wiring.jpg)
 

@@ -2,6 +2,8 @@
 
 A step-by-step, photo-illustrated guide to assembling an AutoVent and installing it on a SUNLU AMS Heater. Photos are taken from the AutoVent 2.0 build video; each step lists the video timestamp so you can watch that part.
 
+> **Which guide?** This guide is for units built with the **4-wire feedback servo**. If your servo has only **3 wires** (signal, +5V, GND), use the [standard-servo Build Guide](AutoVent_StandardServo/BUILD_GUIDE.md) instead: the servo connection, the firmware and the first power-up are different.
+
 ![Finished AutoVent internals](docs/images/build-guide/01-finished-internals.jpg)
 
 ## Table of Contents
